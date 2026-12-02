@@ -1022,11 +1022,23 @@ function AppBody({
       {cmsShellCopy.saveFailed}
     </p>
   );
+  // Edits that have waited a while on a server that does not answer (#1098). The live region is always
+  // rendered so a screen reader announces the line when it appears; it is quiet and has no alert role.
+  const savesStuckNote = (
+    <div role="status" aria-live="polite" className="text-[13px]">
+      {flowSync.savesStuck ? (
+        <p className="m-0 mb-4" style={{ color: 'var(--text-muted)' }}>
+          {cmsShellCopy.savesStuck}
+        </p>
+      ) : null}
+    </div>
+  );
   const endedNote = (
     <>
       {removedNote}
       {signedOutNote}
       {saveFailedNote}
+      {savesStuckNote}
       <div role="status" aria-live="polite" className="sr-only">
         {finishAnnouncement}
       </div>

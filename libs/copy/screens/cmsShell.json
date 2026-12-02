@@ -19,6 +19,7 @@
   "saveLine": "Saved in this browser as you type.",
   "saveLineSynced": "Saved as you type.",
   "saveFailed": "This browser isn't saving right now. Keep this tab open, or copy anything important.",
+  "savesStuck": "Your latest changes are saved in this browser. They will show on your other devices once we can reach your account again.",
   "backToOverview": "Back to Overview",
   "comingLater": "This part comes later. Nothing is needed here yet.",
   "markReady": "Mark as ready",
