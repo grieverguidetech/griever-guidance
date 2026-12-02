@@ -3,7 +3,7 @@ import { cors } from 'hono/cors';
 import { clerkWebhookRouter, profileRouter } from '@griever/identity';
 import { messagesRouter } from '@griever/gateway-messages';
 import { placesRouter } from '@griever/gateway-places';
-import { flowsRouter, membersRouter } from '@griever/gateway-flows';
+import { flowsRouter, healthRouter, membersRouter } from '@griever/gateway-flows';
 
 /**
  * The gateway composes four independent domain libs — identity, messages,
@@ -34,7 +34,7 @@ app.use(
   }),
 );
 
-app.get('/health', (c) => c.json({ ok: true }));
+app.route('/', healthRouter);
 app.route('/', profileRouter);
 app.route('/', clerkWebhookRouter);
 app.route('/', messagesRouter);

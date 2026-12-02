@@ -13,6 +13,16 @@ export const DATA_USER_TOKEN_HEADER = 'x-gg-user-token';
 export const DATA_SERVICE_DELETE_USER_PATH = '/internal/delete-user';
 export const DATA_SERVICE_SECRET_HEADER = 'x-gg-service-secret';
 
+/**
+ * The data function is deployed by hand, so it can fall behind main (#1095, #1097).
+ * Bump this number in any PR that changes what the data function accepts or returns.
+ * The function answers it on `GET /version`; the gateway's `/health` shows it next to the live
+ * number; the deploy smoke test fails when they differ.
+ */
+export const DATA_CONTRACT_VERSION = 1;
+/** Signed route, no user token. Answers `{ contract: number }`. */
+export const DATA_VERSION_PATH = '/version';
+
 /** Every action the data function exposes for a signed-in user. Account deletion is not one of them. */
 export const DATA_ACTIONS = [
   'getProfile',

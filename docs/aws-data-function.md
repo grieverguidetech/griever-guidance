@@ -207,7 +207,7 @@ aws iam simulate-principal-policy --policy-source-arn "$USER_ARN" --action-names
 Use this to ship new Lambda code only. Do not repeat step 4: it passes `ServiceSecret="${SERVICE_SECRET:-}"`,
 and in a fresh shell that sends an empty secret and turns off account deletion.
 
-1. Get the latest code, build and zip, then compute the key (step 2):
+1. Run every command from the repo root. Get the latest code, build and zip, then compute the key (step 2):
 
 ```text
 git switch main && git pull --ff-only && pnpm install --frozen-lockfile
@@ -241,6 +241,16 @@ aws lambda get-function-configuration --function-name gg-app-data --region us-ea
 ```
 
 `LastUpdateStatus` should read `Successful`.
+
+5. Check that the live function is as new as main. In the answer, `live` must equal `expected`:
+
+```text
+curl -fsS https://api.grieversguidance.com/health
+```
+
+If `live` is anything other than `expected`, the old code is still running. The deploy smoke test
+fails in the same case. Bump `DATA_CONTRACT_VERSION` (libs/shared/src/dataApi.ts) in any PR that
+changes what the data function accepts or returns.
 
 If the deploy says "No changes to deploy", this code is already live. Clean up the build folder:
 

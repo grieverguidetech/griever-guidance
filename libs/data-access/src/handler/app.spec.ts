@@ -1,5 +1,5 @@
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { DATA_ACTIONS, DATA_USER_TOKEN_HEADER, type DataResult } from '@griever/shared';
+import { DATA_ACTIONS, DATA_CONTRACT_VERSION, DATA_USER_TOKEN_HEADER, type DataResult } from '@griever/shared';
 import { encodeMember, encodeMemberOf } from '../items/memberItems.js';
 import { encodeProfile } from '../items/profileItem.js';
 import { acceptInvite } from '../rules/acceptInvite.js';
@@ -84,6 +84,15 @@ describe('guards before DynamoDB', () => {
     onError.mockClear();
     acceptStub.mockClear();
   });
+
+describe('GET /version (no DynamoDB)', () => {
+  it('answers the contract number with no user token and never touches DynamoDB', async () => {
+    const res = await guardApp.request('/version');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ contract: DATA_CONTRACT_VERSION });
+    expect(stub.send).not.toHaveBeenCalled();
+  });
+});
 
 describe('the user token (no DynamoDB)', () => {
   it.each([
