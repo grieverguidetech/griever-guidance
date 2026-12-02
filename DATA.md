@@ -743,15 +743,35 @@ Rules:
   has a time that is not a real ISO-8601 UTC time (`parseEditedAt`, `libs/shared/src/flowDetails.ts`).
   The data function keeps a map of these times on the flow item (`editedAt`, per key). For each key in
   a patch: when the request has a time for that key AND a time is stored for it AND the incoming one is
-  older, the key is skipped and the stored value stays. Otherwise the value is written, and the incoming
-  time is stored (an equal time writes). A request with no `editedAt` writes every key as before and
-  leaves the stored times alone. If every key is skipped, nothing is written (`updatedAt` and
+  older, the key is skipped and the stored value stays. Otherwise the value is written and its time is
+  stored (an equal time writes). If every key is skipped, nothing is written (`updatedAt` and
   `updatedBy` do not change). The answer is always the full current record, so a skipped key comes back
-  with the newer value. The write is guarded by the stored time, so a newer edit that lands between the
-  read and the write makes the write run again (it then skips). `editedAt` is not in `FlowRecord`: the
-  app only needs the merged values, and the times stay on the server.
+  with the newer value. `editedAt` is not in `FlowRecord`: the app only needs the merged values, and
+  the times stay on the server. Three rules (owner, 2026-12-01):
+  1. **A write without a time gets the server's time.** A key sent with no time for it (an old build,
+     or a request with no `editedAt`) is never skipped, and the server stores its own `now` as that
+     key's time. For an old client, arrival time is the edit time, as it was before. A later edit that
+     carries an older time cannot overwrite it. `createFlow` does the same for every key it is given.
+  2. **A future time is cut back.** Every incoming time is cut to `min(time, now + 5 minutes)` before it
+     is compared or stored, so a device with a fast clock cannot lock a field. A time of 2099 is
+     stored as now plus 5 minutes.
+  3. **`serviceStatus` and `serviceReady` move together** (`withServicePair`). If either is skipped,
+     both are skipped. When both are written they get the same stored time, the later of the two.
+  Because every write carries times, every write rewrites the whole `editedAt` map and takes a numeric
+  `rev` lock: the write needs `rev` to be what was read (or still absent), and it adds 1. A writer that
+  got in between the read and the write makes the condition fail, and the action reads again (up to 3
+  tries, then `busy`). The lock is one fixed-size condition however many keys are written, which keeps
+  the update under DynamoDB's 4 KB expression limit (a unit test checks the all-keys case). After 3
+  collisions in a row a write answers 503; concurrent edits to one person are rare.
+  - **Mixed fleet example.** An old phone (no `editedAt`) and the new web app edit `personName` of the
+    same person. The web edits at 10:00 by its clock, but its request arrives late. The phone edits at
+    10:05 and its write arrives first: the server stamps 10:05 (its own now). The late web request
+    carries 10:00, which is older than 10:05, so it is skipped and the phone's name stays. If the
+    order is the other way round, the web write lands first with 10:00, then the phone's write is
+    stamped with the server's later now and wins. Either way the later edit wins.
   - **Device clocks decide the order between devices** (accepted by the owner, 2026-12-01). A device
-    with a wrong clock can win or lose. The server never replaces a client's time with its own.
+    with a wrong clock can win or lose within the 5-minute allowance; a clock further ahead is cut back
+    to the server's now plus 5 minutes.
   - **Deploy order.** The contract is 2 (`DATA_CONTRACT_VERSION`). Redeploy the data function first (the
     owner does it; until then the deploy smoke is red, #1097). An old data function refuses an
     `editedAt` arg (400), so no client may send it before that. The client change is a separate ticket

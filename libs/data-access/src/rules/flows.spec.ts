@@ -691,11 +691,76 @@ describe.runIf(up)('edit times on DynamoDB Local', () => {
     expect(await stored(id)).toMatchObject({ serviceReady: true, editedAt: { personName: T3, serviceReady: T1 } });
   });
 
-  it('without editedAt, writes every key as before and leaves stored times alone', async () => {
-    const id = await seed({ personName: T3 });
+  const NOW = clock.now().toISOString();
+  const IN_5_MIN = '2026-10-24T00:05:00.000Z';
+
+  it('without editedAt, always writes, and stamps the server time on each written key', async () => {
+    const id = await seed({ personName: T3, serviceNotes: T3 });
     const result = await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'Old client' }, clock);
     expect(result.ok).toBe(true);
-    expect(await stored(id)).toMatchObject({ personName: 'Old client', editedAt: { personName: T3 }, updatedAt: clock.now().toISOString() });
+    expect(await stored(id)).toMatchObject({
+      personName: 'Old client',
+      editedAt: { personName: NOW, serviceNotes: T3 },
+      updatedAt: NOW,
+      rev: 1,
+    });
+  });
+
+  it('stamps the server time on a key sent without a time, next to one sent with a time', async () => {
+    const id = await seed();
+    await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'A', serviceNotes: 'B' }, clock, {}, { personName: T1 });
+    expect(await stored(id)).toMatchObject({ editedAt: { personName: T1, serviceNotes: NOW } });
+  });
+
+  it('lets a later timed edit with an older time lose to an untimed write', async () => {
+    const id = await seed({ personName: T1 });
+    await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'Old phone' }, clock);
+    const result = await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'Slow web' }, clock, {}, { personName: T3 });
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ facts: expect.objectContaining({ personName: 'Old phone' }) }) });
+  });
+
+  it('cuts a far-future time to now plus 5 minutes, then lets a later normal edit write', async () => {
+    const id = await seed();
+    await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'Future' }, clock, {}, { personName: '2099-01-01T00:00:00.000Z' });
+    expect(await stored(id)).toMatchObject({ personName: 'Future', editedAt: { personName: IN_5_MIN } });
+    const older = await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'Inside window' }, clock, {}, { personName: '2026-10-24T00:04:00.000Z' });
+    expect(older.ok && older.value.facts.personName).toBe('Future');
+    // Ten minutes later on the server clock, a normal edit made after the cut-off time writes.
+    const later = fixedClock('2026-10-24T00:10:00.000Z');
+    await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'After window' }, later, {}, { personName: '2026-10-24T00:09:00.000Z' });
+    expect(await stored(id)).toMatchObject({ personName: 'After window', editedAt: { personName: '2026-10-24T00:09:00.000Z' } });
+  });
+
+  it('skips serviceStatus and serviceReady together when one is older', async () => {
+    const id = await seed({ serviceStatus: T2, serviceReady: T1 });
+    const result = await updateFlow(
+      doc, table, caller(E_OWNER), id,
+      { serviceStatus: 'ready', serviceReady: true, serviceNotes: 'x' },
+      clock, {}, { serviceStatus: T1, serviceReady: T3, serviceNotes: T1 },
+    );
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ facts: expect.objectContaining({ serviceReady: false }) }) });
+    expect(await stored(id)).toMatchObject({
+      serviceReady: false,
+      serviceStatus: null,
+      serviceNotes: 'x',
+      editedAt: { serviceStatus: T2, serviceReady: T1, serviceNotes: T1 },
+    });
+  });
+
+  it('writes serviceStatus and serviceReady together with the later time', async () => {
+    const id = await seed({ serviceStatus: T1, serviceReady: T1 });
+    await updateFlow(
+      doc, table, caller(E_OWNER), id,
+      { serviceStatus: 'ready', serviceReady: true },
+      clock, {}, { serviceStatus: T2, serviceReady: T3 },
+    );
+    expect(await stored(id)).toMatchObject({ serviceReady: true, serviceStatus: 'ready', editedAt: { serviceStatus: T3, serviceReady: T3 } });
+  });
+
+  it('gives both pair keys the server time when they are written without times', async () => {
+    const id = await seed();
+    await updateFlow(doc, table, caller(E_OWNER), id, { serviceStatus: 'ready', serviceReady: true }, clock);
+    expect(await stored(id)).toMatchObject({ editedAt: { serviceStatus: NOW, serviceReady: NOW } });
   });
 
   it('in one patch, skips the older key and writes the others', async () => {
@@ -834,13 +899,16 @@ describe.runIf(up)('edit times on DynamoDB Local', () => {
     expect(Object.keys(listed ?? {})).not.toContain('editedAt');
   });
 
-  it('createFlow stores the times it was given, and none when it has none', async () => {
+  it('createFlow stores the times it was given, the server time for the rest, and cuts future times', async () => {
     const withTimes = randomUUID();
     const without = randomUUID();
-    await createFlow(doc, table, caller('user_e_creator'), withTimes, facts, clock, {}, { personName: T2, serviceReady: T1 });
+    await createFlow(doc, table, caller('user_e_creator'), withTimes, facts, clock, {}, { personName: T2, serviceReady: '2099-01-01T00:00:00.000Z' });
     await createFlow(doc, table, caller('user_e_creator'), without, facts, clock);
-    expect(await getLive(doc, table, flowKey('user_e_creator', withTimes), clock)).toMatchObject({ editedAt: { personName: T2, serviceReady: T1 } });
-    expect(await getLive(doc, table, flowKey('user_e_creator', without), clock)).not.toHaveProperty('editedAt');
+    const everyKey = (time: string) => Object.fromEntries(Object.keys(facts).map((key) => [key, time]));
+    expect(await getLive(doc, table, flowKey('user_e_creator', withTimes), clock)).toMatchObject({
+      editedAt: { ...everyKey(NOW), personName: T2, serviceReady: IN_5_MIN },
+    });
+    expect(await getLive(doc, table, flowKey('user_e_creator', without), clock)).toMatchObject({ editedAt: everyKey(NOW) });
   });
 });
 
