@@ -778,6 +778,13 @@ Rules:
     owner does it; until then the deploy smoke is red, #1097). An old data function refuses an
     `editedAt` arg (400), so no client may send it before that. The client change is a separate ticket
     that merges only after the data function is live. Old clients send no `editedAt` and keep working.
+  - **Client half (#1100).** `useFlowSync` keeps the time (ms) of the last local edit per queued key, saved in
+    the queue record under `editTimes` (same storage; a re-edit takes the new time). `createFlow` and `patchFlow`
+    take those times as a last argument and build `editedAt` from the keys of the final body only, as ISO UTC;
+    with no times, or none for a sent key, `editedAt` is left out. A time leaves storage with its key once sent. A
+    queue saved by an older build has no `editTimes` and sends no `editedAt`. A 400 is never retried without times.
+    When the saved record holds another value than the one sent for a timed key (a newer edit won elsewhere), the
+    cycle pulls at once and the pull's merge puts the server's value on the device.
 - **Invites** (`rules/invites.ts`) last 7 days. An owner can create at most 10 in any 24 hours and
   have at most 20 open at once. Only an owner with a verified email can invite.
 - **Joining** (`rules/acceptInvite.ts`). An invite works once, only for the invited email with

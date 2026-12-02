@@ -21,6 +21,12 @@ const OTHER_OWNER_FLOW = '22222222-2222-4222-8222-222222222222';
 const FLOW = '33333333-3333-4333-8333-333333333333';
 const PULL = PULL_INTERVAL_MS;
 
+/** The edit times (#1100) are covered in useFlowSync.editTimes.spec.ts; these specs compare the fields. */
+function withoutTimes(body: Record<string, unknown>): Record<string, unknown> {
+  const { editedAt: _editedAt, ...rest } = body;
+  return rest;
+}
+
 interface Req {
   method: string;
   path: string;
@@ -100,7 +106,7 @@ function mockFetch(route: (req: Req) => Reply | Promise<Reply>) {
     const req: Req = {
       method: init?.method ?? 'GET',
       path,
-      body: typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null,
+      body: typeof init?.body === 'string' ? withoutTimes(JSON.parse(init.body) as Record<string, unknown>) : null,
     };
     requests.push(req);
     const reply = await route(req);

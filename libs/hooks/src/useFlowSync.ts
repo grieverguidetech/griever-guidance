@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createFlow, listFlows, parseSyncedPatch, patchFlow } from '@griever/api-client';
 import type {
+  FlowEditTimes,
   FlowsFailureReason,
   ListFlowsResult,
   PatchFlowResult,
@@ -15,12 +16,16 @@ import type { Session, UseSessionsResult } from './useSessions.js';
 /** The api-client functions the hook uses. Tests pass a stub; the default is the real module. */
 export interface FlowSyncClient {
   listFlows: (accessToken: string, signal?: AbortSignal) => Promise<ListFlowsResult>;
-  createFlow: (accessToken: string, id: string, fields: SyncedFields, signal?: AbortSignal) => Promise<WriteFlowResult>;
+  createFlow: (accessToken: string, id: string, fields: SyncedFields,
+    signal?: AbortSignal,
+    times?: FlowEditTimes,
+  ) => Promise<WriteFlowResult>;
   patchFlow: (
     accessToken: string,
     id: string,
     partial: Partial<SyncedFields>,
     signal?: AbortSignal,
+    times?: FlowEditTimes,
   ) => Promise<PatchFlowResult>;
 }
 
@@ -129,11 +134,15 @@ interface Stored {
   moved?: Record<string, string>;
   /** Ids made by a re-mint. One of these is never re-minted again (#942). */
   reminted?: string[];
+  /** When each queued key was last edited here, in ms. Absent in a queue saved by an older build (#1100). */
+  editTimes?: Record<string, FlowEditTimes>;
 }
 
 interface SyncState {
   userId: string;
   queue: Map<string, Pending>;
+  /** Per queued key: when it was last edited here. Saved with the queue; goes with the key once it is sent. */
+  editTimes: Map<string, FlowEditTimes>;
   known: Set<string>;
   /** The facts and details last seen per flow, to tell what the user changed. Saved in storage. */
   baselines: Map<string, SyncedFields>;
@@ -163,6 +172,7 @@ function readStored(storage: SendFlowStorage | undefined, userId: string): SyncS
   const state: SyncState = {
     userId,
     queue: new Map(),
+    editTimes: new Map(),
     known: new Set(),
     baselines: new Map(),
     pulled: false,
@@ -181,6 +191,13 @@ function readStored(storage: SendFlowStorage | undefined, userId: string): SyncS
     for (const [id, pending] of Object.entries(parsed.queue ?? {})) {
       const clean = isUuid(id) ? parseSyncedPatch(pending) : null;
       if (clean && Object.keys(clean).length > 0) state.queue.set(id, clean);
+    }
+    for (const [id, times] of Object.entries(parsed.editTimes ?? {})) {
+      const queued = state.queue.get(id);
+      const clean = queued ? readEditTimes(times, queued) : null;
+      if (clean) {
+        state.editTimes.set(id, clean);
+      }
     }
     for (const [id, facts] of Object.entries(parsed.baselines ?? {})) {
       const clean = isUuid(id) ? readBaseline(facts) : null;
@@ -208,11 +225,41 @@ function readStored(storage: SendFlowStorage | undefined, userId: string): SyncS
   return state;
 }
 
+/** The saved times that still match a queued key and are real numbers. null when none are left. */
+function readEditTimes(input: unknown, queued: Pending): FlowEditTimes | null {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    return null;
+  }
+  const out: Record<string, number> = {};
+  for (const key of SYNCED_KEYS) {
+    const value = (input as Record<string, unknown>)[key];
+    if (key in queued && typeof value === 'number' && Number.isFinite(value)) {
+      out[key] = value;
+    }
+  }
+  return Object.keys(out).length > 0 ? (out as FlowEditTimes) : null;
+}
+
+/** A time lives only while its key is queued, so a sent, dropped or removed key takes its time with it. */
+function pruneEditTimes(state: SyncState): void {
+  for (const [id, times] of [...state.editTimes]) {
+    const queued = state.queue.get(id);
+    const kept = queued ? readEditTimes(times, queued) : null;
+    if (kept) {
+      state.editTimes.set(id, kept);
+    } else {
+      state.editTimes.delete(id);
+    }
+  }
+}
+
 function writeStored(storage: SendFlowStorage | undefined, state: SyncState): void {
   if (!storage) return;
   try {
+    pruneEditTimes(state);
     const stored: Stored = {
       queue: Object.fromEntries(state.queue),
+      editTimes: Object.fromEntries(state.editTimes),
       known: [...state.known],
       baselines: Object.fromEntries(state.baselines),
       conflicted: [...state.conflicted],
@@ -369,6 +416,13 @@ function scanSessions(
       changed = true;
     } else if (Object.keys(diff).length > 0) {
       state.queue.set(flowId, coalesce([state.queue.get(flowId) ?? {}, diff]));
+      // A re-edit of a queued key takes the new time.
+      const now = Date.now();
+      const times: Record<string, number> = { ...state.editTimes.get(flowId) };
+      for (const key of Object.keys(diff)) {
+        times[key] = now;
+      }
+      state.editTimes.set(flowId, times as FlowEditTimes);
       changed = true;
     }
   }
@@ -609,11 +663,12 @@ export function useFlowSync(options: UseFlowSyncOptions): UseFlowSyncResult {
           }
           const create = mayCreate(session, userId) && !state.known.has(id);
           const sent: Pending = create ? toSyncedFields(session) : { ...pending };
+          const sentTimes: FlowEditTimes = { ...state.editTimes.get(id) };
           const result = await withTimeout<WriteFlowResult | PatchFlowResult>(
             (signal) =>
               create
-                ? client().createFlow(accessToken, id, sent as SyncedFields, signal)
-                : client().patchFlow(accessToken, id, sent, signal),
+                ? client().createFlow(accessToken, id, sent as SyncedFields, signal, sentTimes)
+                : client().patchFlow(accessToken, id, sent, signal, sentTimes),
             offline,
             inFlight,
           );
@@ -629,7 +684,12 @@ export function useFlowSync(options: UseFlowSyncOptions): UseFlowSyncResult {
             }
             if (Object.keys(left).length > 0) state.queue.set(id, left as Pending);
             else state.queue.delete(id);
+            // A re-edit during the request keeps its newer time; the pruning on save drops the rest.
             writeStored(latest.current.storage, state);
+            // The server may have kept a newer value for a key we sent. A pull brings it back and merges it as usual.
+            if (result.flow && keptOtherValue(result.flow, sent, sentTimes)) {
+              needPull = true;
+            }
             break;
           }
           if ((result.reason === 'conflict' || result.reason === 'taken') && create) {
@@ -868,6 +928,14 @@ function applyRemovals(
     drop.push(...holders.map((s) => s.flowId));
   }
   return drop;
+}
+
+/** True when the saved record holds another value than the one sent for a key that carried a time. */
+function keptOtherValue(record: FlowRecord, sent: Pending, times: FlowEditTimes): boolean {
+  const saved: Partial<SyncedFields> = { ...record.facts, ...record.details };
+  return SYNCED_KEYS.some(
+    (key) => key in times && key in sent && JSON.stringify(saved[key]) !== JSON.stringify(sent[key]),
+  );
 }
 
 function markKnown(state: SyncState, flows: readonly FlowRecord[], userId: string): void {
