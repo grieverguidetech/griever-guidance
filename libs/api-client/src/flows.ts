@@ -148,6 +148,9 @@ export async function listFlows(
   return { ok: true, flows, dropped: read.list.length - flows.length, removed: read.removed };
 }
 
+/** 9999-12-31T23:59:59.999Z: the last time a 4-digit year holds. */
+const MAX_EDIT_TIME_MS = 253402300799999;
+
 /** When each key was last edited on this device, in ms since the epoch. */
 export type FlowEditTimes = Partial<Record<SyncedKey, number>>;
 
@@ -162,7 +165,7 @@ function editedAtFor(body: object, times: FlowEditTimes | undefined): Record<str
   const out: Record<string, string> = {};
   for (const key of SYNCED_KEYS) {
     const ms = times[key];
-    if (key in body && typeof ms === 'number' && Number.isFinite(ms)) {
+    if (key in body && typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 && ms <= MAX_EDIT_TIME_MS) {
       const date = new Date(ms);
       if (!Number.isNaN(date.getTime())) {
         out[key] = date.toISOString();

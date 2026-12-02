@@ -16,7 +16,10 @@ import type { Session, UseSessionsResult } from './useSessions.js';
 /** The api-client functions the hook uses. Tests pass a stub; the default is the real module. */
 export interface FlowSyncClient {
   listFlows: (accessToken: string, signal?: AbortSignal) => Promise<ListFlowsResult>;
-  createFlow: (accessToken: string, id: string, fields: SyncedFields,
+  createFlow: (
+    accessToken: string,
+    id: string,
+    fields: SyncedFields,
     signal?: AbortSignal,
     times?: FlowEditTimes,
   ) => Promise<WriteFlowResult>;
@@ -225,6 +228,12 @@ function readStored(storage: SendFlowStorage | undefined, userId: string): SyncS
   return state;
 }
 
+/** A time the server would accept: whole range of a 4-digit year (0 to 9999-12-31). */
+const MAX_EDIT_TIME_MS = 253402300799999;
+function isEditTime(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= MAX_EDIT_TIME_MS;
+}
+
 /** The saved times that still match a queued key and are real numbers. null when none are left. */
 function readEditTimes(input: unknown, queued: Pending): FlowEditTimes | null {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
@@ -233,7 +242,7 @@ function readEditTimes(input: unknown, queued: Pending): FlowEditTimes | null {
   const out: Record<string, number> = {};
   for (const key of SYNCED_KEYS) {
     const value = (input as Record<string, unknown>)[key];
-    if (key in queued && typeof value === 'number' && Number.isFinite(value)) {
+    if (key in queued && isEditTime(value)) {
       out[key] = value;
     }
   }
@@ -431,6 +440,7 @@ function scanSessions(
   for (const id of [...state.queue.keys()]) {
     if (!present.has(id) && removed.has(id)) {
       state.queue.delete(id);
+      state.editTimes.delete(id);
       dirty = true;
     }
   }
@@ -659,6 +669,7 @@ export function useFlowSync(options: UseFlowSyncOptions): UseFlowSyncResult {
           const session = latest.current.sessions.find((s) => flowIdOf(state, s) === id);
           if (!pending || !session || !isMine(session, userId)) {
             state.queue.delete(id);
+            state.editTimes.delete(id);
             break;
           }
           const create = mayCreate(session, userId) && !state.known.has(id);
@@ -687,7 +698,7 @@ export function useFlowSync(options: UseFlowSyncOptions): UseFlowSyncResult {
             // A re-edit during the request keeps its newer time; the pruning on save drops the rest.
             writeStored(latest.current.storage, state);
             // The server may have kept a newer value for a key we sent. A pull brings it back and merges it as usual.
-            if (result.flow && keptOtherValue(result.flow, sent, sentTimes)) {
+            if (result.flow && keptOtherValue(result.flow, sent)) {
               needPull = true;
             }
             break;
@@ -719,9 +730,17 @@ export function useFlowSync(options: UseFlowSyncOptions): UseFlowSyncResult {
             latest.current.moveFlowId(id, newId);
             break;
           }
+          // A 400 on a timed write: a rolled-back data function or a bad stored time must not lose the edit.
+          // Try the same entry once more without times, like a write from an older build.
+          if (result.reason === 'invalid' && Object.keys(sentTimes).length > 0) {
+            state.editTimes.delete(id);
+            writeStored(latest.current.storage, state);
+            continue;
+          }
           if (result.reason === 'forbidden' || result.reason === 'not_found' || result.reason === 'invalid') {
             // This patch can never succeed. Drop it; a pull brings back what the server has.
             state.queue.delete(id);
+            state.editTimes.delete(id);
             if (create) state.refused.add(id);
             writeStored(latest.current.storage, state);
             if (result.reason !== 'invalid') needPull = true;
@@ -922,6 +941,7 @@ function applyRemovals(
     }
     state.known.delete(id);
     state.queue.delete(id);
+    state.editTimes.delete(id);
     state.baselines.delete(id);
     state.conflicted.delete(id);
     state.refused.add(id);
@@ -930,11 +950,11 @@ function applyRemovals(
   return drop;
 }
 
-/** True when the saved record holds another value than the one sent for a key that carried a time. */
-function keptOtherValue(record: FlowRecord, sent: Pending, times: FlowEditTimes): boolean {
+/** True when the saved record holds another value than the one sent for any key. A key the record leaves out (an older server) is not a kept value. */
+function keptOtherValue(record: FlowRecord, sent: Pending): boolean {
   const saved: Partial<SyncedFields> = { ...record.facts, ...record.details };
   return SYNCED_KEYS.some(
-    (key) => key in times && key in sent && JSON.stringify(saved[key]) !== JSON.stringify(sent[key]),
+    (key) => key in sent && saved[key] !== undefined && JSON.stringify(saved[key]) !== JSON.stringify(sent[key]),
   );
 }
 

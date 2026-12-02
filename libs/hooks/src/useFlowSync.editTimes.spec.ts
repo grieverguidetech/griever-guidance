@@ -98,6 +98,7 @@ function device(server: ReturnType<typeof fakeServer>, storage: SendFlowStorage 
     },
     api: () => view.result.current,
     wake: () => act(() => wakes.forEach((fn) => fn())),
+    unmount: view.unmount,
   };
 }
 
@@ -169,7 +170,7 @@ describe('a newer edit wins (#1100)', () => {
     phone.control.offline = true;
     edit(phone, 'phone words');
     await advance(EDIT_DEBOUNCE_MS + 10);
-    web.api().updateSession(web.sessions[0].id, { serviceAddress: 'Elm Street' });
+    act(() => web.api().updateSession(web.sessions[0].id, { serviceAddress: 'Elm Street' }));
     await sync(web);
     phone.control.offline = false;
     await sync(phone, web);
@@ -230,6 +231,7 @@ describe('a newer edit wins (#1100)', () => {
     await advance(EDIT_DEBOUNCE_MS + 10);
     const saved = JSON.parse(phone.storage.getItem(flowQueueKey(USER)) as string);
     expect(Object.values(saved.editTimes)).toEqual([{ announcementMessage: editedAt }]);
+    phone.unmount();
     const restarted = device(server, phone.storage);
     await advance(EDIT_DEBOUNCE_MS + 100);
     const last = server.writes[server.writes.length - 1];
@@ -255,5 +257,64 @@ describe('a newer edit wins (#1100)', () => {
     expect(last.body).toEqual({ announcementMessage: 'old build edit' });
     expect(last.times).toEqual({});
     expect([...server.values.values()][0].announcementMessage).toBe('old build edit');
+  });
+
+  it('a 400 on a timed write is retried once without times and the edit reaches the server', async () => {
+    const { server, phone } = await twoDevices();
+    const real = server.client.patchFlow;
+    server.client.patchFlow = async (token, id, partial, signal, times) => {
+      if (times && Object.keys(times).length > 0) {
+        server.writes.push({ method: 'PATCH', body: { ...partial }, times });
+        return { ok: false, reason: 'invalid' };
+      }
+      return real(token, id, partial, signal, times);
+    };
+    edit(phone, 'kept anyway');
+    await sync(phone);
+    const patches = server.writes.filter((w) => w.method === 'PATCH');
+    expect(patches).toHaveLength(2);
+    expect(Object.keys(patches[1].times ?? {})).toEqual([]);
+    expect([...server.values.values()][0].announcementMessage).toBe('kept anyway');
+    const saved = JSON.parse(phone.storage.getItem(flowQueueKey(USER)) as string);
+    expect(saved.queue).toEqual({});
+  });
+
+  it('a 400 on the untimed retry drops the edit', async () => {
+    const { server, phone } = await twoDevices();
+    server.client.patchFlow = async () => ({ ok: false, reason: 'invalid' });
+    edit(phone, 'refused');
+    await sync(phone);
+    const saved = JSON.parse(phone.storage.getItem(flowQueueKey(USER)) as string);
+    expect(saved.queue).toEqual({});
+    expect(saved.editTimes).toEqual({});
+  });
+
+  it('an edit made while its request is in flight is sent next with its own time and value', async () => {
+    const { server, phone } = await twoDevices();
+    const real = server.client.patchFlow;
+    let release: () => void = () => undefined;
+    let first = true;
+    server.client.patchFlow = (token, id, partial, signal, times) => {
+      if (first) {
+        first = false;
+        server.writes.push({ method: 'PATCH', body: { ...partial }, times });
+        return new Promise((resolve) => {
+          release = () => resolve({ ok: true, flow: null });
+        });
+      }
+      return real(token, id, partial, signal, times);
+    };
+    edit(phone, 'T1 value');
+    await advance(EDIT_DEBOUNCE_MS + 10);
+    const t2 = Date.now() + 5_000;
+    vi.setSystemTime(t2);
+    edit(phone, 'T2 value');
+    await advance(10);
+    release();
+    await advance(EDIT_DEBOUNCE_MS + 10);
+    const patches = server.writes.filter((w) => w.method === 'PATCH');
+    expect(patches).toHaveLength(2);
+    expect(patches[1].body).toEqual({ announcementMessage: 'T2 value' });
+    expect(patches[1].times).toEqual({ announcementMessage: t2 });
   });
 });

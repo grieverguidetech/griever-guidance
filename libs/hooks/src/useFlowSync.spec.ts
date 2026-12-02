@@ -494,7 +494,8 @@ describe('useFlowSync failures (C5)', () => {
     await advance(EDIT_DEBOUNCE_MS + 10);
     expect(JSON.parse(storage.data.get(flowQueueKey(USER)) ?? '{}').queue).toEqual({});
     await advance(BACKOFF_MAX_MS);
-    expect(writes(requests).length).toBe(1);
+    // The timed write and the one untimed retry (#1100); nothing after that.
+    expect(writes(requests).length).toBe(2);
   });
 
   it('survives storage that throws', async () => {

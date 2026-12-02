@@ -184,6 +184,18 @@ describe('editedAt on createFlow and patchFlow (#1100)', () => {
     expect(body()).toEqual({ serviceDate: 'June 4' });
   });
 
+  it('patch drops a time outside year 0 to 9999', async () => {
+    fetchMock.mockResolvedValue(json(200, record));
+    await patchFlow(ACCESS, ID, { serviceDate: 'June 4', serviceReady: true }, undefined, {
+      serviceDate: -1,
+      serviceReady: 253402300799999 + 1,
+    });
+    expect(body()).toEqual({ serviceDate: 'June 4', serviceReady: true });
+    fetchMock.mockClear();
+    await patchFlow(ACCESS, ID, { serviceDate: 'June 4' }, undefined, { serviceDate: 253402300799999 });
+    expect(body().editedAt).toEqual({ serviceDate: '9999-12-31T23:59:59.999Z' });
+  });
+
   it('patch skips a time that is not a real number', async () => {
     fetchMock.mockResolvedValue(json(200, record));
     await patchFlow(ACCESS, ID, { serviceDate: 'June 4' }, undefined, { serviceDate: Number.NaN });

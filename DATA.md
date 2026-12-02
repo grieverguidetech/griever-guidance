@@ -782,9 +782,11 @@ Rules:
     the queue record under `editTimes` (same storage; a re-edit takes the new time). `createFlow` and `patchFlow`
     take those times as a last argument and build `editedAt` from the keys of the final body only, as ISO UTC;
     with no times, or none for a sent key, `editedAt` is left out. A time leaves storage with its key once sent. A
-    queue saved by an older build has no `editTimes` and sends no `editedAt`. A 400 is never retried without times.
+    queue saved by an older build has no `editTimes` and sends no `editedAt`. A 400 on a timed write is retried once without times (like an older build), because a rolled-back data function or a bad stored time must not lose the user's edit; only a 400 on the untimed retry drops the edit. Times are kept only for 0 <= ms <= 253402300799999 (a 4-digit year).
     When the saved record holds another value than the one sent for a timed key (a newer edit won elsewhere), the
     cycle pulls at once and the pull's merge puts the server's value on the device.
+    Known limit: the edit time is when the device noticed the change (the scan), so edits made while signed out
+    get the sign-in time.
 - **Invites** (`rules/invites.ts`) last 7 days. An owner can create at most 10 in any 24 hours and
   have at most 20 open at once. Only an owner with a verified email can invite.
 - **Joining** (`rules/acceptInvite.ts`). An invite works once, only for the invited email with
