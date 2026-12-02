@@ -9,3 +9,5 @@ export { createFlowsClient } from './flowsClient.js';
 export type { FlowsClient, FlowsClientConfig } from './flowsClient.js';
 export { createFlowsRouter, flowsRouter, flowsFailureFor, MAX_BODY_BYTES } from './flowsRouter.js';
 export type { FlowsRouterConfig } from './flowsRouter.js';
+export { createHealthRouter, healthRouter } from './healthRouter.js';
+export type { HealthRouterConfig } from './healthRouter.js';

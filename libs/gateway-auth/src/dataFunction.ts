@@ -2,6 +2,7 @@ import { AwsClient } from 'aws4fetch';
 import {
   DATA_SERVICE_DELETE_USER_PATH,
   DATA_SERVICE_SECRET_HEADER,
+  DATA_VERSION_PATH,
   DATA_USER_TOKEN_HEADER,
   isDataErrorCode,
 } from '@griever/shared';
@@ -44,6 +45,7 @@ async function send(
   path: string,
   headers: Record<string, string>,
   payload: unknown,
+  options: { method?: 'GET' | 'POST'; timeoutMs?: number } = {},
 ): Promise<Response> {
   let base: URL;
   try {
@@ -73,10 +75,17 @@ async function send(
   }
 
   const url = new URL(path, base).toString();
-  const init = {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...headers },
-    body: JSON.stringify(payload),
+  const method = options.method ?? 'POST';
+  const init: RequestInit = {
+    method,
+    headers:
+      method === 'GET'
+        ? headers
+        : { 'content-type': 'application/json', ...headers },
+    ...(method === 'GET' ? {} : { body: JSON.stringify(payload) }),
+    ...(options.timeoutMs
+      ? { signal: AbortSignal.timeout(options.timeoutMs) }
+      : {}),
   };
 
   try {
@@ -157,6 +166,34 @@ export async function callDeleteUser(
       res.status,
       `data function answered ${res.status}`,
     );
+  }
+}
+
+/**
+ * Asks the data function which contract number it was built with (`GET /version`, signed, no user
+ * token). Resolves to the number, or null when it is unreachable, too slow, unconfigured or the
+ * answer is not `{ contract: <integer> }`. Never throws: it feeds /health.
+ */
+export async function callDataVersion(
+  config: DataFunctionConfig,
+  timeoutMs = 2000,
+): Promise<number | null> {
+  try {
+    const res = await send(config, DATA_VERSION_PATH, {}, undefined, {
+      method: 'GET',
+      timeoutMs,
+    });
+    if (res.status !== 200) {
+      await res.body?.cancel();
+      return null;
+    }
+    const body = (await res.json()) as { contract?: unknown } | null;
+    const contract = body?.contract;
+    return typeof contract === 'number' && Number.isInteger(contract)
+      ? contract
+      : null;
+  } catch {
+    return null;
   }
 }
 

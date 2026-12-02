@@ -33,11 +33,49 @@ afterEach(() => {
 });
 
 describe('gateway: health and CORS', () => {
-  it('answers /health', async () => {
-    const app = await loadApp();
+  it('answers /health with live null when the data function is not configured', async () => {
+    const app = await loadApp({ DATA_FUNCTION_URL: '' });
     const res = await app.request('/health');
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true });
+    const body = (await res.json()) as { ok: boolean; data: { live: number | null; expected: number } };
+    expect(body.ok).toBe(true);
+    expect(body.data.live).toBeNull();
+    expect(Number.isInteger(body.data.expected)).toBe(true);
+  });
+
+  describe('with a data function configured', () => {
+    const env = { DATA_FUNCTION_URL: 'http://127.0.0.1:3002' };
+    type Health = { ok: boolean; data: { live: number | null; expected: number } };
+
+    async function expectedNumber(): Promise<number> {
+      const app = await loadApp({ DATA_FUNCTION_URL: '' });
+      return ((await (await app.request('/health')).json()) as Health).data.expected;
+    }
+
+    it('shows live equal to expected when the data function matches', async () => {
+      const expected = await expectedNumber();
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ contract: expected }))));
+      const app = await loadApp(env);
+      const res = await app.request('/health');
+      expect(await res.json()).toEqual({ ok: true, data: { live: expected, expected } });
+    });
+
+    it('shows a live number different from expected when the data function is older', async () => {
+      const expected = await expectedNumber();
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ contract: expected - 1 }))));
+      const app = await loadApp(env);
+      const res = await app.request('/health');
+      expect(await res.json()).toEqual({ ok: true, data: { live: expected - 1, expected } });
+    });
+
+    it('keeps ok true with live null when the data function is unreachable', async () => {
+      const expected = await expectedNumber();
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('network down')));
+      const app = await loadApp(env);
+      const res = await app.request('/health');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, data: { live: null, expected } });
+    });
   });
 
   it('echoes an allowed origin', async () => {

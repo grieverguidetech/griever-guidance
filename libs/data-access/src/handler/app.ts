@@ -2,7 +2,9 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import {
   DATA_SERVICE_DELETE_USER_PATH,
+  DATA_CONTRACT_VERSION,
   DATA_SERVICE_SECRET_HEADER,
+  DATA_VERSION_PATH,
   DATA_USER_TOKEN_HEADER,
   type DataResult,
 } from '@griever/shared';
@@ -95,6 +97,10 @@ export function createDataApp(options: DataAppOptions): Hono {
       return c.json({ error: 'internal' }, 500);
     }
   });
+
+  // Version check (#1097): no user token. Function URL auth (SigV4) already limits callers to the
+  // gateway's IAM user. The answer is one number: no user data, no secret.
+  app.get(DATA_VERSION_PATH, (c) => c.json({ contract: DATA_CONTRACT_VERSION }, 200));
 
   app.post('/v1', async (c) => {
     const token = c.req.header(DATA_USER_TOKEN_HEADER);
