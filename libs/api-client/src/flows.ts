@@ -10,7 +10,9 @@ import {
   type FlowDetails,
   type FlowFacts,
   type FlowRecord,
+  SYNCED_KEYS,
   type SyncedFields,
+  type SyncedKey,
 } from '@griever/shared';
 import { ApiError, apiFetch, apiFetchNoContent } from './client.js';
 
@@ -146,6 +148,38 @@ export async function listFlows(
   return { ok: true, flows, dropped: read.list.length - flows.length, removed: read.removed };
 }
 
+/** 9999-12-31T23:59:59.999Z: the last time a 4-digit year holds. */
+const MAX_EDIT_TIME_MS = 253402300799999;
+
+/** When each key was last edited on this device, in ms since the epoch. */
+export type FlowEditTimes = Partial<Record<SyncedKey, number>>;
+
+/**
+ * The `editedAt` for a body: ISO times for the keys the body really holds, or undefined when there are none.
+ * The server refuses (400) a time for a key that is not in the same request, so this reads the final body (#1100).
+ */
+function editedAtFor(body: object, times: FlowEditTimes | undefined): Record<string, string> | undefined {
+  if (!times) {
+    return undefined;
+  }
+  const out: Record<string, string> = {};
+  for (const key of SYNCED_KEYS) {
+    const ms = times[key];
+    if (key in body && typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 && ms <= MAX_EDIT_TIME_MS) {
+      const date = new Date(ms);
+      if (!Number.isNaN(date.getTime())) {
+        out[key] = date.toISOString();
+      }
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function withEditedAt<T extends object>(body: T, times: FlowEditTimes | undefined): T | (T & { editedAt: Record<string, string> }) {
+  const editedAt = editedAtFor(body, times);
+  return editedAt ? { ...body, editedAt } : body;
+}
+
 async function send(
   accessToken: string,
   path: string,
@@ -174,13 +208,15 @@ export function createFlow(
   id: string,
   fields: FlowFacts & Partial<FlowDetails>,
   signal?: AbortSignal,
+  times?: FlowEditTimes,
 ): Promise<WriteFlowResult> {
   const facts = parseFlowFacts(pickFlowFacts(fields));
   const details = parseFlowDetails(pickFlowDetails(fields));
   if (!isUuid(id) || !facts || !details) {
     return Promise.resolve({ ok: false, reason: 'invalid' });
   }
-  return send(accessToken, '/flows', 'POST', { id, ...facts, ...details }, signal);
+  const body = { id, ...facts, ...details };
+  return send(accessToken, '/flows', 'POST', withEditedAt(body, times), signal);
 }
 
 /** Edits a person. Sends only the changed whitelisted fields; an empty patch sends nothing. */
@@ -189,6 +225,7 @@ export function patchFlow(
   id: string,
   partial: Partial<SyncedFields>,
   signal?: AbortSignal,
+  times?: FlowEditTimes,
 ): Promise<PatchFlowResult> {
   const body = parseSyncedPatch({ ...pickFlowFacts(partial), ...pickFlowDetails(partial) });
   if (!isUuid(id) || !body) {
@@ -197,7 +234,7 @@ export function patchFlow(
   if (Object.keys(body).length === 0) {
     return Promise.resolve({ ok: true, flow: null });
   }
-  return send(accessToken, `/flows/${encodeURIComponent(id)}`, 'PATCH', body, signal);
+  return send(accessToken, `/flows/${encodeURIComponent(id)}`, 'PATCH', withEditedAt(body, times), signal);
 }
 
 /**

@@ -148,6 +148,70 @@ describe('listFlows', () => {
   });
 });
 
+describe('editedAt on createFlow and patchFlow (#1100)', () => {
+  const T1 = Date.UTC(2026, 10, 30, 12, 0, 0);
+  const T2 = Date.UTC(2026, 10, 30, 12, 5, 0, 123);
+  const body = () => JSON.parse(firstCall().init.body as string) as Record<string, unknown>;
+
+  it('patch sends an ISO time for each key it sends', async () => {
+    fetchMock.mockResolvedValue(json(200, record));
+    await patchFlow(ACCESS, ID, { serviceDate: 'June 4', serviceReady: false }, undefined, {
+      serviceDate: T1,
+      serviceReady: T2,
+    });
+    expect(body()).toEqual({
+      serviceDate: 'June 4',
+      serviceReady: false,
+      editedAt: { serviceDate: '2026-11-30T12:00:00.000Z', serviceReady: '2026-11-30T12:05:00.123Z' },
+    });
+  });
+
+  it('patch leaves out a time for a key that is not in the body', async () => {
+    fetchMock.mockResolvedValue(json(200, record));
+    await patchFlow(ACCESS, ID, { serviceDate: 'June 4' }, undefined, { serviceDate: T1, obituaryUrl: T2 });
+    expect(body().editedAt).toEqual({ serviceDate: '2026-11-30T12:00:00.000Z' });
+  });
+
+  it('patch omits editedAt when there are no times or none match', async () => {
+    fetchMock.mockResolvedValue(json(200, record));
+    await patchFlow(ACCESS, ID, { serviceDate: 'June 4' });
+    expect(body()).toEqual({ serviceDate: 'June 4' });
+    fetchMock.mockClear();
+    await patchFlow(ACCESS, ID, { serviceDate: 'June 4' }, undefined, {});
+    expect(body()).toEqual({ serviceDate: 'June 4' });
+    fetchMock.mockClear();
+    await patchFlow(ACCESS, ID, { serviceDate: 'June 4' }, undefined, { obituaryUrl: T1 });
+    expect(body()).toEqual({ serviceDate: 'June 4' });
+  });
+
+  it('patch drops a time outside year 0 to 9999', async () => {
+    fetchMock.mockResolvedValue(json(200, record));
+    await patchFlow(ACCESS, ID, { serviceDate: 'June 4', serviceReady: true }, undefined, {
+      serviceDate: -1,
+      serviceReady: 253402300799999 + 1,
+    });
+    expect(body()).toEqual({ serviceDate: 'June 4', serviceReady: true });
+    fetchMock.mockClear();
+    await patchFlow(ACCESS, ID, { serviceDate: 'June 4' }, undefined, { serviceDate: 253402300799999 });
+    expect(body().editedAt).toEqual({ serviceDate: '9999-12-31T23:59:59.999Z' });
+  });
+
+  it('patch skips a time that is not a real number', async () => {
+    fetchMock.mockResolvedValue(json(200, record));
+    await patchFlow(ACCESS, ID, { serviceDate: 'June 4' }, undefined, { serviceDate: Number.NaN });
+    expect(body()).toEqual({ serviceDate: 'June 4' });
+  });
+
+  it('create sends times only for keys in its body, and omits editedAt without times', async () => {
+    fetchMock.mockResolvedValue(json(200, record));
+    await createFlow(ACCESS, ID, facts, undefined, { personName: T1, noteForSelf: T2 } as never);
+    expect(body().editedAt).toEqual({ personName: '2026-11-30T12:00:00.000Z' });
+    fetchMock.mockClear();
+    await createFlow(ACCESS, ID, facts);
+    expect(body()).not.toHaveProperty('editedAt');
+  });
+});
+
 describe('createFlow and patchFlow', () => {
   it('create sends the id and facts as the body and returns the record', async () => {
     fetchMock.mockResolvedValue(json(200, record));
