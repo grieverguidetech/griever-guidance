@@ -1,6 +1,9 @@
 import { GetCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import {
   isUuid,
+  type FlowEditedAt,
+  type SyncedKey,
+  withServicePair,
   parseFlowFacts,
   type FlowDetails,
   type FlowRecord,
@@ -221,6 +224,7 @@ export async function createFlow(
   facts: unknown,
   clock: Clock,
   options: RunOptions = {},
+  editedAt?: FlowEditedAt,
 ): Promise<FlowResult<FlowRecordWithDetails>> {
   const input = parseFlowInput(facts);
   const parsed = input ? parseFlowFacts(input.facts) : null;
@@ -244,6 +248,7 @@ export async function createFlow(
           createdAt: now,
           updatedAt: now,
           updatedBy: caller.userId,
+          editedAt: storedTimes(Object.keys({ ...input.facts, ...input.details }), clampEditedAt(editedAt, now), now),
         };
         const items: TransactItem[] = [
           {
@@ -298,6 +303,150 @@ export async function createFlow(
   }
 }
 
+/** Thrown inside updateFlow when every key in the patch is older than its stored edit time: nothing is written. */
+class Unchanged extends Error {
+  readonly found: { flow: FlowItem; role: FlowRole };
+  constructor(found: { flow: FlowItem; role: FlowRole }) {
+    super('unchanged');
+    this.found = found;
+  }
+}
+
+/** A device clock may run this far ahead of the server's before its edit time is cut back (#1096). */
+export const EDIT_TIME_SKEW_MS = 5 * 60 * 1000;
+
+const SERVICE_PAIR = withServicePair(['serviceStatus']);
+
+/** Cuts each incoming time to `now + 5 minutes`, so a device with a future clock cannot lock a field. */
+export function clampEditedAt(editedAt: FlowEditedAt | undefined, now: string): FlowEditedAt {
+  const cap = new Date(new Date(now).getTime() + EDIT_TIME_SKEW_MS).toISOString();
+  const out: Record<string, string> = {};
+  for (const [key, time] of Object.entries(editedAt ?? {})) {
+    out[key] = time < cap ? time : cap;
+  }
+  return out as FlowEditedAt;
+}
+
+/**
+ * The time to store for each written key: the clamped incoming time, or the server's `now` for a key
+ * sent without one (an old build, #1096). When both keys of the service pair are written they share
+ * one time, the later of the two.
+ */
+export function storedTimes(keys: string[], clamped: FlowEditedAt, now: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of keys) {
+    out[key] = clamped[key as keyof FlowEditedAt] ?? now;
+  }
+  const pair = keys.filter((key) => SERVICE_PAIR.has(key as SyncedKey));
+  if (pair.length === 2) {
+    const later = pair.map((key) => out[key] as string).reduce((a, b) => (a > b ? a : b));
+    for (const key of pair) {
+      out[key] = later;
+    }
+  }
+  return out;
+}
+
+export interface FlowUpdate {
+  updateExpression: string;
+  conditionExpression: string;
+  names: Record<string, string>;
+  values: Record<string, unknown>;
+  /** How many of the changes will be written. 0 means every key was older than its stored time. */
+  written: number;
+}
+
+/**
+ * Builds the Update for updateFlow (#1096). A key is skipped when the request has a time for it, a
+ * time is stored, and the incoming one is older. When any written key carries a time, the whole
+ * merged `editedAt` map is written and a numeric `rev` is the lock: the write needs `rev` to be what
+ * we read (or still absent). That is one fixed-size condition however many keys there are, because
+ * DynamoDB caps an expression at 4 KB.
+ */
+export function buildFlowUpdate(
+  flow: FlowItem,
+  changes: Record<string, unknown>,
+  editedAt: FlowEditedAt | undefined,
+  now: string,
+  userId: string,
+): FlowUpdate {
+  const ref = refGsi(userId, 'FLOW', flow.id);
+  const names: Record<string, string> = {
+    '#updatedAt': 'updatedAt',
+    '#updatedBy': 'updatedBy',
+    '#gsi1pk': 'gsi1pk',
+    '#gsi1sk': 'gsi1sk',
+  };
+  const values: Record<string, unknown> = {
+    ':now': now,
+    ':by': userId,
+    ':gsi1pk': ref.gsi1pk,
+    ':gsi1sk': ref.gsi1sk,
+  };
+  const sets = ['#updatedAt = :now', '#updatedBy = :by', '#gsi1pk = :gsi1pk', '#gsi1sk = :gsi1sk'];
+  const clamped = clampEditedAt(editedAt, now);
+  const keys = Object.keys(changes);
+  // An incoming time older than the stored one skips the key. A key sent without a time is not
+  // skipped, except under the pair rule. If one key of the service pair is skipped, both are. A pair
+  // key sent alone is compared with the later of the pair's two stored times, since they move together.
+  // Stored times are always toISOString() text (this code writes them), so comparing strings is valid.
+  const pairKeysInPatch = keys.filter((key) => SERVICE_PAIR.has(key as SyncedKey));
+  const pairStored = [...SERVICE_PAIR]
+    .map((key) => flow.editedAt?.[key])
+    .filter((time): time is string => time !== undefined)
+    .reduce<string | undefined>((a, b) => (a === undefined || b > a ? b : a), undefined);
+  const skipped = new Set(
+    keys.filter((key) => {
+      if (pairKeysInPatch.length === 1 && pairKeysInPatch[0] === key) {
+        const time = clamped[key as keyof FlowEditedAt] ?? now;
+        return pairStored !== undefined && time < pairStored;
+      }
+      const incoming = clamped[key as keyof FlowEditedAt];
+      const seen = flow.editedAt?.[key as keyof FlowEditedAt];
+      return incoming !== undefined && seen !== undefined && incoming < seen;
+    }),
+  );
+  if (keys.some((key) => skipped.has(key) && SERVICE_PAIR.has(key as SyncedKey))) {
+    for (const key of keys) {
+      if (SERVICE_PAIR.has(key as SyncedKey)) {
+        skipped.add(key);
+      }
+    }
+  }
+  const writing = keys.filter((key) => !skipped.has(key));
+  const times = storedTimes(writing, clamped, now);
+  const merged: Record<string, string> = { ...flow.editedAt, ...times };
+  for (const key of writing) {
+    names[`#${key}`] = key;
+    values[`:${key}`] = changes[key];
+    sets.push(`#${key} = :${key}`);
+  }
+  const written = writing.length;
+  const conditions = ['attribute_exists(pk)', 'attribute_not_exists(deletedAt)'];
+  if (written > 0) {
+    // Every write carries times, so every write takes the rev lock.
+    names['#editedAt'] = 'editedAt';
+    names['#rev'] = 'rev';
+    values[':editedAt'] = merged;
+    values[':zero'] = 0;
+    values[':one'] = 1;
+    sets.push('#editedAt = :editedAt', '#rev = if_not_exists(#rev, :zero) + :one');
+    if (flow.rev === undefined) {
+      conditions.push('attribute_not_exists(#rev)');
+    } else {
+      values[':readRev'] = flow.rev;
+      conditions.push('#rev = :readRev');
+    }
+  }
+  return {
+    updateExpression: `SET ${sets.join(', ')}`,
+    conditionExpression: conditions.join(' AND '),
+    names,
+    values,
+    written,
+  };
+}
+
 // Positions in the updateFlow transaction.
 const UPDATE_FLOW = 0;
 const UPDATE_MEMBERSHIP = 1;
@@ -338,6 +487,7 @@ export async function updateFlow(
   patch: unknown,
   clock: Clock,
   options: RunOptions = {},
+  editedAt?: FlowEditedAt,
 ): Promise<FlowResult<FlowRecordWithDetails>> {
   const input = parseFlowInput(patch);
   if (!input || !isUuid(id)) {
@@ -352,40 +502,25 @@ export async function updateFlow(
           throw new Refusal('not_found');
         }
         const { flow, role } = found;
-        const ref = refGsi(caller.userId, 'FLOW', id);
-        const names: Record<string, string> = {
-          '#updatedAt': 'updatedAt',
-          '#updatedBy': 'updatedBy',
-          '#gsi1pk': 'gsi1pk',
-          '#gsi1sk': 'gsi1sk',
-        };
-        const values: Record<string, unknown> = {
-          ':now': clock.now().toISOString(),
-          ':by': caller.userId,
-          ':gsi1pk': ref.gsi1pk,
-          ':gsi1sk': ref.gsi1sk,
-        };
-        const sets = [
-          '#updatedAt = :now',
-          '#updatedBy = :by',
-          '#gsi1pk = :gsi1pk',
-          '#gsi1sk = :gsi1sk',
-        ];
-        for (const [key, value] of Object.entries({ ...input.facts, ...input.details })) {
-          names[`#${key}`] = key;
-          values[`:${key}`] = value;
-          sets.push(`#${key} = :${key}`);
+        const built = buildFlowUpdate(
+          flow,
+          { ...input.facts, ...input.details },
+          editedAt,
+          clock.now().toISOString(),
+          caller.userId,
+        );
+        if (built.written === 0) {
+          throw new Unchanged(found);
         }
         const items: TransactItem[] = [
           {
             Update: {
               TableName: table,
               Key: flowKey(flow.ownerId, id),
-              UpdateExpression: `SET ${sets.join(', ')}`,
-              ConditionExpression:
-                'attribute_exists(pk) AND attribute_not_exists(deletedAt)',
-              ExpressionAttributeNames: names,
-              ExpressionAttributeValues: values,
+              UpdateExpression: built.updateExpression,
+              ConditionExpression: built.conditionExpression,
+              ExpressionAttributeNames: built.names,
+              ExpressionAttributeValues: built.values,
             },
           },
         ];
@@ -399,7 +534,9 @@ export async function updateFlow(
             },
           });
         }
-        return { items, value: role };
+        // Every write holds the rev lock, so a failed flow condition means "read again". If the person
+        // is deleted on the 3rd attempt the answer is busy (503), and the client's next PATCH gets 404.
+        return { items, value: role, retryOn: [UPDATE_FLOW] };
       },
       options,
     );
@@ -426,6 +563,10 @@ export async function updateFlow(
   } catch (error) {
     if (error instanceof Refusal) {
       return { ok: false, code: error.code };
+    }
+    if (error instanceof Unchanged) {
+      // Every key was older than what is stored: answer the current record and write nothing.
+      return { ok: true, value: toRecord(error.found.flow, error.found.role) };
     }
     throw error;
   }

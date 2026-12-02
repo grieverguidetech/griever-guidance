@@ -14,11 +14,13 @@ import {
 import {
   isPlainObject,
   isUuid,
+  parseEditedAt,
   parseFlowDetails,
   parseFlowFacts,
   parseFlowPatch,
   splitSyncedPatch,
   type DataResult,
+  type FlowEditedAt,
   type FlowRecord,
 } from '@griever/shared';
 import { createFlowsClient, type ListWithRemoved } from './flowsClient.js';
@@ -101,6 +103,34 @@ export function parsePatchFields(body: Record<string, unknown>): Record<string, 
   return facts && details ? { ...facts, ...details } : null;
 }
 
+/**
+ * Takes the optional `editedAt` key out of a body (#1096). `has` says whether the body had one; `rest`
+ * is the body without it. Its keys are checked against the fields in `parseWithEditedAt`.
+ */
+function takeEditedAt(
+  body: Record<string, unknown>,
+): { rest: Record<string, unknown>; raw: unknown; has: boolean } {
+  const { editedAt, ...rest } = body;
+  return { rest, raw: editedAt, has: Object.hasOwn(body, 'editedAt') };
+}
+
+/** Fields plus the checked `editedAt` (undefined when the body had none); null if anything is refused. */
+function parseWithEditedAt(
+  body: Record<string, unknown>,
+  parseFields: (rest: Record<string, unknown>) => Record<string, unknown> | null,
+): { fields: Record<string, unknown>; editedAt: FlowEditedAt | undefined } | null {
+  const { rest, raw, has } = takeEditedAt(body);
+  const fields = parseFields(rest);
+  if (!fields) {
+    return null;
+  }
+  if (!has) {
+    return { fields, editedAt: undefined };
+  }
+  const editedAt = parseEditedAt(raw, Object.keys(fields));
+  return editedAt ? { fields, editedAt } : null;
+}
+
 export function createFlowsRouter(config: FlowsRouterConfig) {
   const router = new Hono<Env>();
   const client = createFlowsClient({
@@ -145,11 +175,16 @@ export function createFlowsRouter(config: FlowsRouterConfig) {
       return c.json({ error: FLOWS_BAD_BODY }, 400);
     }
     const { id: _id, ...rest } = body;
-    const fields = parseCreateFields(rest);
-    if (!fields) {
+    const parsed = parseWithEditedAt(rest, parseCreateFields);
+    if (!parsed) {
       return c.json({ error: FLOWS_BAD_BODY }, 400);
     }
-    return respond(c, await client.create(c.get('accessToken'), id, fields), 201, FLOWS_CANNOT_ADD);
+    return respond(
+      c,
+      await client.create(c.get('accessToken'), id, parsed.fields, parsed.editedAt),
+      201,
+      FLOWS_CANNOT_ADD,
+    );
   });
 
   router.patch('/flows/:id', async (c) => {
@@ -158,12 +193,12 @@ export function createFlowsRouter(config: FlowsRouterConfig) {
       return c.json({ error: FLOWS_BAD_BODY }, 400);
     }
     const body = await readJsonObject(c.req.raw);
-    const patch = body ? parsePatchFields(body) : null;
+    const parsed = body ? parseWithEditedAt(body, parsePatchFields) : null;
     // An empty patch changes nothing, so it is refused rather than sent.
-    if (!patch || Object.keys(patch).length === 0) {
+    if (!parsed || Object.keys(parsed.fields).length === 0) {
       return c.json({ error: FLOWS_BAD_BODY }, 400);
     }
-    return respond(c, await client.update(c.get('accessToken'), id, patch), 200);
+    return respond(c, await client.update(c.get('accessToken'), id, parsed.fields, parsed.editedAt), 200);
   });
 
   router.delete('/flows/:id', async (c) => {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { FLOW_DETAIL_MAX_LENGTH, FLOW_DETAIL_TEXT_KEYS } from '@griever/shared';
+import { FLOW_DETAIL_MAX_LENGTH, FLOW_DETAIL_TEXT_KEYS, SYNCED_KEYS } from '@griever/shared';
 import { DeleteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 
 import { fixedClock } from '../clock.js';
@@ -15,7 +15,7 @@ import {
   table,
   up,
 } from '../testing/localTable.js';
-import { createFlow, listFlows, updateFlow } from './flows.js';
+import { buildFlowUpdate, createFlow, listFlows, updateFlow } from './flows.js';
 
 const clock = fixedClock('2026-10-24T00:00:00.000Z');
 const OWNER = 'user_owner1';
@@ -620,5 +620,374 @@ describe.runIf(up)('detail keys on DynamoDB Local', () => {
       obituaryCity: 'X',
     });
     expect(record?.facts).toEqual(facts);
+  });
+});
+
+// Per-key edit times (#1096): an older edit never overwrites a newer one.
+describe.runIf(up)('edit times on DynamoDB Local', () => {
+  const E_OWNER = 'user_e_owner';
+  const E_MEMBER = 'user_e_member';
+  const T1 = '2026-10-10T10:00:00.000Z';
+  const T2 = '2026-10-10T11:00:00.000Z';
+  const T3 = '2026-10-10T12:00:00.000Z';
+  const SEEDED_AT = '2026-10-01T00:00:00.000Z';
+
+  const seed = async (editedAt?: FlowItem['editedAt']) => {
+    const id = randomUUID();
+    await rawPut(encodeFlow({ ...flow(E_OWNER, id), ...(editedAt ? { editedAt } : {}) }));
+    return id;
+  };
+  const stored = (id: string) => getLive(doc, table, flowKey(E_OWNER, id), clock);
+
+  beforeAll(async () => {
+    await createTables();
+    await rawPut({ ...memberOfKey(E_MEMBER), entity: 'MEMBER_OF', ownerId: E_OWNER });
+  });
+  afterAll(dropTables);
+
+  it('skips a key whose incoming time is older, keeps the value, and answers the current record', async () => {
+    const id = await seed({ personName: T2 });
+    const result = await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'Older' }, clock, {}, { personName: T1 });
+    expect(result).toEqual({
+      ok: true,
+      value: expect.objectContaining({ id, facts: expect.objectContaining({ personName: 'Grandma' }) }),
+    });
+    expect(await stored(id)).toMatchObject({ personName: 'Grandma', updatedAt: SEEDED_AT, editedAt: { personName: T2 } });
+  });
+
+  it('answers without a write when every key is skipped: updatedAt does not move', async () => {
+    const id = await seed({ personName: T2, serviceReady: T2 });
+    const result = await updateFlow(
+      doc, table, caller(E_OWNER), id,
+      { personName: 'Older', serviceReady: true },
+      clock, {}, { personName: T1, serviceReady: T1 },
+    );
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ updatedAt: SEEDED_AT, updatedBy: E_OWNER }) });
+    expect(await stored(id)).toMatchObject({ updatedAt: SEEDED_AT, serviceReady: false });
+  });
+
+  it('writes a key whose incoming time is newer and stores the new time', async () => {
+    const id = await seed({ personName: T1 });
+    const result = await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'Newer' }, clock, {}, { personName: T2 });
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ facts: expect.objectContaining({ personName: 'Newer' }) }) });
+    expect(await stored(id)).toMatchObject({ personName: 'Newer', editedAt: { personName: T2 }, updatedAt: clock.now().toISOString() });
+  });
+
+  it('writes a key whose incoming time equals the stored one', async () => {
+    const id = await seed({ personName: T2 });
+    await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'Same time' }, clock, {}, { personName: T2 });
+    expect(await stored(id)).toMatchObject({ personName: 'Same time', editedAt: { personName: T2 } });
+  });
+
+  it('writes a key with no stored time, and creates the map', async () => {
+    const id = await seed();
+    await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'First time' }, clock, {}, { personName: T1 });
+    expect(await stored(id)).toMatchObject({ personName: 'First time', editedAt: { personName: T1 } });
+  });
+
+  it('adds a time for a second key without touching the first', async () => {
+    const id = await seed({ personName: T3 });
+    await updateFlow(doc, table, caller(E_OWNER), id, { serviceReady: true }, clock, {}, { serviceReady: T1 });
+    expect(await stored(id)).toMatchObject({ serviceReady: true, editedAt: { personName: T3, serviceReady: T1 } });
+  });
+
+  const NOW = clock.now().toISOString();
+  const IN_5_MIN = '2026-10-24T00:05:00.000Z';
+
+  it('without editedAt, always writes, and stamps the server time on each written key', async () => {
+    const id = await seed({ personName: T3, serviceNotes: T3 });
+    const result = await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'Old client' }, clock);
+    expect(result.ok).toBe(true);
+    expect(await stored(id)).toMatchObject({
+      personName: 'Old client',
+      editedAt: { personName: NOW, serviceNotes: T3 },
+      updatedAt: NOW,
+      rev: 1,
+    });
+  });
+
+  it('stamps the server time on a key sent without a time, next to one sent with a time', async () => {
+    const id = await seed();
+    await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'A', serviceNotes: 'B' }, clock, {}, { personName: T1 });
+    expect(await stored(id)).toMatchObject({ editedAt: { personName: T1, serviceNotes: NOW } });
+  });
+
+  it('lets a later timed edit with an older time lose to an untimed write', async () => {
+    const id = await seed({ personName: T1 });
+    await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'Old phone' }, clock);
+    const result = await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'Slow web' }, clock, {}, { personName: T3 });
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ facts: expect.objectContaining({ personName: 'Old phone' }) }) });
+  });
+
+  it('cuts a far-future time to now plus 5 minutes, then lets a later normal edit write', async () => {
+    const id = await seed();
+    await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'Future' }, clock, {}, { personName: '2099-01-01T00:00:00.000Z' });
+    expect(await stored(id)).toMatchObject({ personName: 'Future', editedAt: { personName: IN_5_MIN } });
+    const older = await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'Inside window' }, clock, {}, { personName: '2026-10-24T00:04:00.000Z' });
+    expect(older.ok && older.value.facts.personName).toBe('Future');
+    // Ten minutes later on the server clock, a normal edit made after the cut-off time writes.
+    const later = fixedClock('2026-10-24T00:10:00.000Z');
+    await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'After window' }, later, {}, { personName: '2026-10-24T00:09:00.000Z' });
+    expect(await stored(id)).toMatchObject({ personName: 'After window', editedAt: { personName: '2026-10-24T00:09:00.000Z' } });
+  });
+
+  it('skips serviceStatus and serviceReady together when one is older', async () => {
+    const id = await seed({ serviceStatus: T2, serviceReady: T1 });
+    const result = await updateFlow(
+      doc, table, caller(E_OWNER), id,
+      { serviceStatus: 'ready', serviceReady: true, serviceNotes: 'x' },
+      clock, {}, { serviceStatus: T1, serviceReady: T3, serviceNotes: T1 },
+    );
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ facts: expect.objectContaining({ serviceReady: false }) }) });
+    expect(await stored(id)).toMatchObject({
+      serviceReady: false,
+      serviceStatus: null,
+      serviceNotes: 'x',
+      editedAt: { serviceStatus: T2, serviceReady: T1, serviceNotes: T1 },
+    });
+  });
+
+  it('skips a lone serviceReady when a newer serviceStatus is stored', async () => {
+    const id = await seed({ serviceStatus: T3, serviceReady: T1 });
+    const result = await updateFlow(doc, table, caller(E_OWNER), id, { serviceReady: true }, clock, {}, { serviceReady: T2 });
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ facts: expect.objectContaining({ serviceReady: false }) }) });
+    expect(await stored(id)).toMatchObject({ serviceReady: false, updatedAt: SEEDED_AT, editedAt: { serviceStatus: T3, serviceReady: T1 } });
+  });
+
+  it('writes a lone serviceStatus that is newer than both stored times, with its own time', async () => {
+    const id = await seed({ serviceStatus: T1, serviceReady: T2 });
+    await updateFlow(doc, table, caller(E_OWNER), id, { serviceStatus: 'ready' }, clock, {}, { serviceStatus: T3 });
+    expect(await stored(id)).toMatchObject({ serviceStatus: 'ready', editedAt: { serviceStatus: T3, serviceReady: T2 } });
+  });
+
+  it('skips both pair keys when one is timed and older and the other has no time', async () => {
+    const id = await seed({ serviceStatus: T2, serviceReady: T2 });
+    const result = await updateFlow(
+      doc, table, caller(E_OWNER), id,
+      { serviceStatus: 'ready', serviceReady: true },
+      clock, {}, { serviceStatus: T1 },
+    );
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ facts: expect.objectContaining({ serviceReady: false }) }) });
+    expect(await stored(id)).toMatchObject({ serviceReady: false, serviceStatus: null, updatedAt: SEEDED_AT });
+  });
+
+  it('answers busy when another writer bumps rev on every attempt, and leaves the item as it was', async () => {
+    const id = await seed({ personName: T1 });
+    const result = await updateFlow(
+      doc, table, caller(E_OWNER), id, { personName: 'Never lands' }, clock,
+      {
+        sleep: async () => undefined,
+        beforeCommit: async () => {
+          await doc.send(
+            new UpdateCommand({
+              TableName: table,
+              Key: flowKey(E_OWNER, id),
+              UpdateExpression: 'SET rev = if_not_exists(rev, :zero) + :one',
+              ExpressionAttributeValues: { ':zero': 0, ':one': 1 },
+            }),
+          );
+        },
+      },
+      { personName: T2 },
+    );
+    expect(result).toEqual({ ok: false, code: 'busy' });
+    expect(await stored(id)).toMatchObject({ personName: 'Grandma', updatedAt: SEEDED_AT, editedAt: { personName: T1 }, rev: 3 });
+  });
+
+  it('writes serviceStatus and serviceReady together with the later time', async () => {
+    const id = await seed({ serviceStatus: T1, serviceReady: T1 });
+    await updateFlow(
+      doc, table, caller(E_OWNER), id,
+      { serviceStatus: 'ready', serviceReady: true },
+      clock, {}, { serviceStatus: T2, serviceReady: T3 },
+    );
+    expect(await stored(id)).toMatchObject({ serviceReady: true, serviceStatus: 'ready', editedAt: { serviceStatus: T3, serviceReady: T3 } });
+  });
+
+  it('gives both pair keys the server time when they are written without times', async () => {
+    const id = await seed();
+    await updateFlow(doc, table, caller(E_OWNER), id, { serviceStatus: 'ready', serviceReady: true }, clock);
+    expect(await stored(id)).toMatchObject({ editedAt: { serviceStatus: NOW, serviceReady: NOW } });
+  });
+
+  it('in one patch, skips the older key and writes the others', async () => {
+    const id = await seed({ personName: T2 });
+    const result = await updateFlow(
+      doc, table, caller(E_OWNER), id,
+      { personName: 'Older', serviceReady: true, serviceNotes: 'Bring chairs' },
+      clock, {}, { personName: T1, serviceReady: T1 },
+    );
+    expect(result).toEqual({
+      ok: true,
+      value: expect.objectContaining({
+        facts: expect.objectContaining({ personName: 'Grandma', serviceReady: true }),
+        details: expect.objectContaining({ serviceNotes: 'Bring chairs' }),
+      }),
+    });
+    expect(await stored(id)).toMatchObject({
+      personName: 'Grandma',
+      serviceReady: true,
+      serviceNotes: 'Bring chairs',
+      updatedAt: clock.now().toISOString(),
+      editedAt: { personName: T2, serviceReady: T1 },
+    });
+  });
+
+  it('applies the same rule for a member', async () => {
+    const id = await seed({ personName: T2 });
+    const result = await updateFlow(doc, table, caller(E_MEMBER), id, { personName: 'Older' }, clock, {}, { personName: T1 });
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ role: 'member', facts: expect.objectContaining({ personName: 'Grandma' }) }) });
+  });
+
+  it('runs again when a newer edit lands between the read and the write, and then skips the key', async () => {
+    const id = await seed({ personName: T1 });
+    const result = await updateFlow(
+      doc, table, caller(E_OWNER), id, { personName: 'Middle' }, clock,
+      {
+        sleep: async () => undefined,
+        beforeCommit: async (attempt) => {
+          if (attempt === 1) {
+            await doc.send(
+              new UpdateCommand({
+                TableName: table,
+                Key: flowKey(E_OWNER, id),
+                UpdateExpression: 'SET personName = :n, editedAt.personName = :t, rev = if_not_exists(rev, :zero) + :one',
+                ExpressionAttributeValues: { ':n': 'Latest', ':t': T3, ':zero': 0, ':one': 1 },
+              }),
+            );
+          }
+        },
+      },
+      { personName: T2 },
+    );
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ facts: expect.objectContaining({ personName: 'Latest' }) }) });
+    expect(await stored(id)).toMatchObject({ personName: 'Latest', editedAt: { personName: T3 } });
+  });
+
+  it('keeps the times of both writers when another writer changes the map between the read and the write', async () => {
+    const id = await seed({ personName: T1 });
+    const result = await updateFlow(
+      doc, table, caller(E_OWNER), id, { personName: 'Mine' }, clock,
+      {
+        sleep: async () => undefined,
+        beforeCommit: async (attempt) => {
+          if (attempt === 1) {
+            await doc.send(
+              new UpdateCommand({
+                TableName: table,
+                Key: flowKey(E_OWNER, id),
+                UpdateExpression: 'SET serviceReady = :v, editedAt.serviceReady = :t, rev = if_not_exists(rev, :zero) + :one',
+                ExpressionAttributeValues: { ':v': true, ':t': T3, ':zero': 0, ':one': 1 },
+              }),
+            );
+          }
+        },
+      },
+      { personName: T2 },
+    );
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ facts: expect.objectContaining({ personName: 'Mine', serviceReady: true }) }) });
+    expect(await stored(id)).toMatchObject({ personName: 'Mine', serviceReady: true, editedAt: { personName: T2, serviceReady: T3 }, rev: 2 });
+  });
+
+  it('gives not_found when the person is soft-deleted between the read and the write, with editedAt', async () => {
+    const id = await seed({ personName: T1 });
+    const result = await updateFlow(
+      doc, table, caller(E_OWNER), id, { personName: 'Late' }, clock,
+      {
+        sleep: async () => undefined,
+        beforeCommit: async () => {
+          await doc.send(
+            new UpdateCommand({
+              TableName: table,
+              Key: flowKey(E_OWNER, id),
+              UpdateExpression: 'SET deletedAt = :d',
+              ExpressionAttributeValues: { ':d': '2026-10-20T00:00:00.000Z' },
+            }),
+          );
+        },
+      },
+      { personName: T2 },
+    );
+    expect(result).toEqual({ ok: false, code: 'not_found' });
+    expect(await stored(id)).toMatchObject({ personName: 'Grandma', editedAt: { personName: T1 } });
+  });
+
+  it('gives not_found when the member is removed between the read and the write, with editedAt', async () => {
+    const id = await seed({ personName: T1 });
+    const result = await updateFlow(
+      doc, table, caller(E_MEMBER), id, { personName: 'Late' }, clock,
+      {
+        beforeCommit: async () => {
+          await doc.send(new DeleteCommand({ TableName: table, Key: memberOfKey(E_MEMBER) }));
+        },
+      },
+      { personName: T2 },
+    );
+    expect(result).toEqual({ ok: false, code: 'not_found' });
+    expect(await stored(id)).toMatchObject({ personName: 'Grandma', editedAt: { personName: T1 } });
+    await rawPut({ ...memberOfKey(E_MEMBER), entity: 'MEMBER_OF', ownerId: E_OWNER });
+  });
+
+  it('writes all synced keys with times against a seeded map, in one request', async () => {
+    const everyTime = Object.fromEntries(SYNCED_KEYS.map((key) => [key, T1]));
+    const id = await seed(everyTime);
+    const patch = { ...flow(E_OWNER, id).facts, ...emptyDetails(), personName: 'Everything' };
+    const later = Object.fromEntries(SYNCED_KEYS.map((key) => [key, T2]));
+    const result = await updateFlow(doc, table, caller(E_OWNER), id, patch, clock, {}, later);
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ facts: expect.objectContaining({ personName: 'Everything' }) }) });
+    expect(await stored(id)).toMatchObject({ personName: 'Everything', editedAt: later, rev: 1 });
+  });
+
+  it('does not show editedAt in the record the app reads', async () => {
+    const id = await seed({ personName: T2 });
+    const updated = await updateFlow(doc, table, caller(E_OWNER), id, { personName: 'Newer' }, clock, {}, { personName: T3 });
+    expect(updated.ok && Object.keys(updated.value)).not.toContain('editedAt');
+    const listed = (await listFlows(doc, table, caller(E_OWNER), clock)).find((r) => r.id === id);
+    expect(Object.keys(listed ?? {})).not.toContain('editedAt');
+  });
+
+  it('createFlow stores the times it was given, the server time for the rest, and cuts future times', async () => {
+    const withTimes = randomUUID();
+    const without = randomUUID();
+    await createFlow(doc, table, caller('user_e_creator'), withTimes, facts, clock, {}, { personName: T2, serviceReady: '2099-01-01T00:00:00.000Z' });
+    await createFlow(doc, table, caller('user_e_creator'), without, facts, clock);
+    const everyKey = (time: string) => Object.fromEntries(Object.keys(facts).map((key) => [key, time]));
+    expect(await getLive(doc, table, flowKey('user_e_creator', withTimes), clock)).toMatchObject({
+      editedAt: { ...everyKey(NOW), personName: T2, serviceReady: IN_5_MIN },
+    });
+    expect(await getLive(doc, table, flowKey('user_e_creator', without), clock)).toMatchObject({ editedAt: everyKey(NOW) });
+  });
+});
+
+describe('the update expressions stay inside the DynamoDB limits (#1096)', () => {
+  const T = '2026-10-10T10:00:00.000Z';
+  const id = '33333333-3333-4333-8333-333333333333';
+  const operators = (text: string) => (text.match(/=|<|>|\bOR\b|\bAND\b|\+|attribute_\w+|if_not_exists/g) ?? []).length;
+
+  it.each([
+    ['untimed', undefined],
+    ['all keys timed', Object.fromEntries(SYNCED_KEYS.map((key) => [key, T]))],
+  ])('builds an Update under 4096 bytes and 300 operators for all keys, %s', (_name, editedAt) => {
+    const item: FlowItem = { ...flow('user_size', id), ...(editedAt ? { editedAt, rev: 7 } : {}) };
+    const changes = { ...item.facts, ...emptyDetails() };
+    expect(Object.keys(changes)).toHaveLength(SYNCED_KEYS.length);
+    const built = buildFlowUpdate(item, changes, editedAt, '2026-10-24T00:00:00.000Z', 'user_size');
+    for (const text of [built.updateExpression, built.conditionExpression]) {
+      expect(Buffer.byteLength(text)).toBeLessThan(4096);
+      expect(operators(text)).toBeLessThan(300);
+    }
+    expect(built.written).toBe(SYNCED_KEYS.length);
+  });
+
+  it('uses one fixed condition however many keys are timed', () => {
+    const one = buildFlowUpdate({ ...flow('user_size', id), rev: 1 }, { personName: 'A' }, { personName: T }, T, 'user_size');
+    const all = buildFlowUpdate(
+      { ...flow('user_size', id), rev: 1 },
+      { ...flow('user_size', id).facts, ...emptyDetails() },
+      Object.fromEntries(SYNCED_KEYS.map((key) => [key, T])),
+      T,
+      'user_size',
+    );
+    expect(all.conditionExpression).toBe(one.conditionExpression);
   });
 });

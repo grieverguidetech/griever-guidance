@@ -3,6 +3,7 @@ import {
   DATA_ACTIONS,
   isDataErrorCode,
   isUuid,
+  parseEditedAt,
   parseFlowFacts,
   parseInviteEmail,
   type DataAction,
@@ -110,19 +111,33 @@ const PREPARE: Record<DataAction, Prepare> = {
   },
   createFlow: (args) => {
     const id = args['id'];
-    if (!hasExactKeys(args, ['id', 'facts']) || !uuidArg(id) || !isValidCreateInput(args['facts'])) {
+    const withTimes = hasExactKeys(args, ['id', 'facts', 'editedAt']);
+    if ((!withTimes && !hasExactKeys(args, ['id', 'facts'])) || !uuidArg(id) || !isValidCreateInput(args['facts'])) {
       return null;
     }
     const facts = args['facts'];
-    return async (c) => toResult(await c.rules.createFlow(c.doc, c.table, c.caller, id, facts, c.clock));
+    const parsedTimes = withTimes ? parseEditedAt(args['editedAt'], Object.keys(facts as object)) : null;
+    if (withTimes && !parsedTimes) {
+      return null;
+    }
+    const editedAt = parsedTimes ?? undefined;
+    return async (c) =>
+      toResult(await c.rules.createFlow(c.doc, c.table, c.caller, id, facts, c.clock, {}, editedAt));
   },
   updateFlow: (args) => {
     const id = args['id'];
-    if (!hasExactKeys(args, ['id', 'patch']) || !uuidArg(id) || !parseFlowInput(args['patch'])) {
+    const withTimes = hasExactKeys(args, ['id', 'patch', 'editedAt']);
+    if ((!withTimes && !hasExactKeys(args, ['id', 'patch'])) || !uuidArg(id) || !parseFlowInput(args['patch'])) {
       return null;
     }
     const patch = args['patch'];
-    return async (c) => toResult(await c.rules.updateFlow(c.doc, c.table, c.caller, id, patch, c.clock));
+    const parsedTimes = withTimes ? parseEditedAt(args['editedAt'], Object.keys(patch as object)) : null;
+    if (withTimes && !parsedTimes) {
+      return null;
+    }
+    const editedAt = parsedTimes ?? undefined;
+    return async (c) =>
+      toResult(await c.rules.updateFlow(c.doc, c.table, c.caller, id, patch, c.clock, {}, editedAt));
   },
   deleteFlow: (args) => {
     const id = args['id'];

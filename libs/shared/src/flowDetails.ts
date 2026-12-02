@@ -617,3 +617,40 @@ export function withServicePair(keys: Iterable<SyncedKey>): Set<SyncedKey> {
   }
   return out;
 }
+
+/** The time each synced key was last edited on a device. Always ISO-8601 UTC with milliseconds, so it sorts as text. */
+export type FlowEditedAt = Partial<Record<SyncedKey, string>>;
+
+const EDITED_AT_FORMAT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
+
+/**
+ * Checks an `editedAt` object sent with a create or patch (#1096). Strict: a plain object of one or
+ * more known synced keys, each also in `fieldKeys` (the same request's fields), each a valid ISO-8601
+ * UTC time. Returns the keys with their times normalised to `toISOString()` form, or null if
+ * anything is wrong. The size is bounded by the key whitelist.
+ */
+export function parseEditedAt(input: unknown, fieldKeys: readonly string[]): FlowEditedAt | null {
+  if (!isPlainObject(input)) {
+    return null;
+  }
+  const known = new Set<string>(SYNCED_KEYS);
+  const allowed = new Set<string>(fieldKeys);
+  const keys = Object.keys(input);
+  if (keys.length === 0 || keys.length > SYNCED_KEYS.length) {
+    return null;
+  }
+  const out: Record<string, string> = {};
+  for (const key of keys) {
+    const value = input[key];
+    if (!known.has(key) || !allowed.has(key) || typeof value !== 'string' || !EDITED_AT_FORMAT.test(value)) {
+      return null;
+    }
+    const time = new Date(value);
+    // Date rolls 30 Feb over to March, so the date part must survive the round trip.
+    if (Number.isNaN(time.getTime()) || time.toISOString().slice(0, 10) !== value.slice(0, 10)) {
+      return null;
+    }
+    out[key] = time.toISOString();
+  }
+  return out as FlowEditedAt;
+}

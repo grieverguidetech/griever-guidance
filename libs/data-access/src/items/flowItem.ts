@@ -3,11 +3,14 @@ import {
   FLOW_DETAIL_KEYS,
   FLOW_DETAIL_TEXT_KEYS,
   FLOW_STATUS_KEYS,
+  SYNCED_KEYS,
+  isPlainObject,
   parseFlowDetails,
   parseFlowFacts,
   parseFlowPatch,
   splitSyncedPatch,
   type FlowDetails,
+  type FlowEditedAt,
   type FlowFacts,
 } from '@griever/shared';
 import { flowKey, refGsi } from '../keys.js';
@@ -23,6 +26,13 @@ export interface FlowItem {
   updatedAt: string;
   /** Who made the last change. Null if that user was deleted. */
   updatedBy: string | null;
+  /**
+   * When each synced key was last edited on a device (#1096). Never shown to the app: it only decides
+   * whether an older edit may overwrite a newer one. A key with no time here has never been given one.
+   */
+  editedAt?: FlowEditedAt;
+  /** Lock counter for `editedAt` writes (#1096). Absent until the first timed write. Never shown to the app. */
+  rev?: number;
   /** Set by a soft delete (#216). Absent while the person is live. */
   deletedAt?: string;
 }
@@ -76,10 +86,27 @@ export function encodeFlow(flow: FlowItem): Item {
     createdAt: flow.createdAt,
     updatedAt: flow.updatedAt,
     updatedBy: flow.updatedBy,
+    ...(flow.editedAt && Object.keys(flow.editedAt).length > 0 ? { editedAt: flow.editedAt } : {}),
+    ...(flow.rev !== undefined ? { rev: flow.rev } : {}),
     ...(flow.deletedAt ? { deletedAt: flow.deletedAt } : {}),
     ...(flow.updatedBy ? refGsi(flow.updatedBy, 'FLOW', flow.id) : {}),
   };
 }
+/** The stored per-key times. Anything that is not a known key with a string time is ignored, never an error. */
+export function decodeEditedAt(value: unknown): FlowEditedAt | undefined {
+  if (!isPlainObject(value)) {
+    return undefined;
+  }
+  const out: Record<string, string> = {};
+  for (const key of SYNCED_KEYS) {
+    const time = value[key];
+    if (typeof time === 'string') {
+      out[key] = time;
+    }
+  }
+  return Object.keys(out).length > 0 ? (out as FlowEditedAt) : undefined;
+}
+
 export function decodeFlow(item: Item): FlowItem {
   const { id, ownerId, createdAt, updatedAt, updatedBy, deletedAt } = item;
   const facts = parseFlowFacts({
@@ -117,6 +144,13 @@ export function decodeFlow(item: Item): FlowItem {
     updatedAt,
     updatedBy,
   };
+  const editedAt = decodeEditedAt(item['editedAt']);
+  if (editedAt) {
+    flow.editedAt = editedAt;
+  }
+  if (typeof item['rev'] === 'number') {
+    flow.rev = item['rev'];
+  }
   if (typeof deletedAt === 'string') {
     flow.deletedAt = deletedAt;
   }

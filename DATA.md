@@ -737,6 +737,47 @@ Rules:
   array as before, so installed builds keep working. The gateway sends the data function
   `listFlows` with `{ includeRemoved: true }`; an older data function refuses that arg, so redeploy the
   data function before a client asks for it.
+- **Per-key edit times (#1096).** `PATCH /flows/:id` and `POST /flows` accept an optional `editedAt`:
+  `{ [syncedKey]: ISO-8601 UTC time }`. The gateway refuses (400) an `editedAt` that is not a plain
+  object, is empty, has a key that is not a synced key or is not also in the same request's fields, or
+  has a time that is not a real ISO-8601 UTC time (`parseEditedAt`, `libs/shared/src/flowDetails.ts`).
+  The data function keeps a map of these times on the flow item (`editedAt`, per key). For each key in
+  a patch: when the request has a time for that key AND a time is stored for it AND the incoming one is
+  older, the key is skipped and the stored value stays. Otherwise the value is written and its time is
+  stored (an equal time writes). If every key is skipped, nothing is written (`updatedAt` and
+  `updatedBy` do not change). The answer is always the full current record, so a skipped key comes back
+  with the newer value. `editedAt` is not in `FlowRecord`: the app only needs the merged values, and
+  the times stay on the server. Three rules (owner, 2026-12-01):
+  1. **A write without a time gets the server's time.** A key sent with no time for it (an old build,
+     or a request with no `editedAt`) is never skipped (except under rule 3, the pair), and the server stores its own `now` as that
+     key's time. For an old client, arrival time is the edit time, as it was before. A later edit that
+     carries an older time cannot overwrite it. `createFlow` does the same for every key it is given.
+  2. **A future time is cut back.** Every incoming time is cut to `min(time, now + 5 minutes)` before it
+     is compared or stored, so a device with a fast clock cannot lock a field. A time of 2099 is
+     stored as now plus 5 minutes.
+  3. **`serviceStatus` and `serviceReady` move together** (`withServicePair`). If either is skipped,
+     both are skipped, even if the other one was sent without a time. When both are written they get the same
+     stored time, the later of the two. A pair key sent alone is compared with the later of the pair's two
+     stored times and skipped if its own (cut or stamped) time is older; if written, it stores its own time.
+  Because every write carries times, every write rewrites the whole `editedAt` map and takes a numeric
+  `rev` lock: the write needs `rev` to be what was read (or still absent), and it adds 1. A writer that
+  got in between the read and the write makes the condition fail, and the action reads again (up to 3
+  tries, then `busy`). The lock is one fixed-size condition however many keys are written, which keeps
+  the update under DynamoDB's 4 KB expression limit (a unit test checks the all-keys case). After 3
+  collisions in a row a write answers 503; concurrent edits to one person are rare.
+  - **Mixed fleet example.** An old phone (no `editedAt`) and the new web app edit `personName` of the
+    same person. The web edits at 10:00 by its clock, but its request arrives late. The phone edits at
+    10:05 and its write arrives first: the server stamps 10:05 (its own now). The late web request
+    carries 10:00, which is older than 10:05, so it is skipped and the phone's name stays. If the
+    order is the other way round, the web write lands first with 10:00, then the phone's write is
+    stamped with the server's later now and wins. Either way the later edit wins.
+  - **Device clocks decide the order between devices** (accepted by the owner, 2026-12-01). A device
+    with a wrong clock can win or lose within the 5-minute allowance; a clock further ahead is cut back
+    to the server's now plus 5 minutes.
+  - **Deploy order.** The contract is 2 (`DATA_CONTRACT_VERSION`). Redeploy the data function first (the
+    owner does it; until then the deploy smoke is red, #1097). An old data function refuses an
+    `editedAt` arg (400), so no client may send it before that. The client change is a separate ticket
+    that merges only after the data function is live. Old clients send no `editedAt` and keep working.
 - **Invites** (`rules/invites.ts`) last 7 days. An owner can create at most 10 in any 24 hours and
   have at most 20 open at once. Only an owner with a verified email can invite.
 - **Joining** (`rules/acceptInvite.ts`). An invite works once, only for the invited email with

@@ -19,7 +19,7 @@ export const DATA_SERVICE_SECRET_HEADER = 'x-gg-service-secret';
  * The function answers it on `GET /version`; the gateway's `/health` shows it next to the live
  * number; the deploy smoke test fails when they differ.
  */
-export const DATA_CONTRACT_VERSION = 1;
+export const DATA_CONTRACT_VERSION = 2;
 /** Signed route, no user token. Answers `{ contract: number }`. */
 export const DATA_VERSION_PATH = '/version';
 
