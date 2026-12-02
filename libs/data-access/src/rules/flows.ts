@@ -310,8 +310,87 @@ class Unchanged extends Error {
   }
 }
 
-// The four SET parts every update carries (updatedAt, updatedBy, gsi1pk, gsi1sk).
-const BASE_SETS = 4;
+export interface FlowUpdate {
+  updateExpression: string;
+  conditionExpression: string;
+  names: Record<string, string>;
+  values: Record<string, unknown>;
+  /** How many of the changes will be written. 0 means every key was older than its stored time. */
+  written: number;
+  /** True when the write carries edit times, so it holds the `rev` lock and a failure means "read again". */
+  guarded: boolean;
+}
+
+/**
+ * Builds the Update for updateFlow (#1096). A key is skipped when the request has a time for it, a
+ * time is stored, and the incoming one is older. When any written key carries a time, the whole
+ * merged `editedAt` map is written and a numeric `rev` is the lock: the write needs `rev` to be what
+ * we read (or still absent). That is one fixed-size condition however many keys there are, because
+ * DynamoDB caps an expression at 4 KB.
+ */
+export function buildFlowUpdate(
+  flow: FlowItem,
+  changes: Record<string, unknown>,
+  editedAt: FlowEditedAt | undefined,
+  now: string,
+  userId: string,
+): FlowUpdate {
+  const ref = refGsi(userId, 'FLOW', flow.id);
+  const names: Record<string, string> = {
+    '#updatedAt': 'updatedAt',
+    '#updatedBy': 'updatedBy',
+    '#gsi1pk': 'gsi1pk',
+    '#gsi1sk': 'gsi1sk',
+  };
+  const values: Record<string, unknown> = {
+    ':now': now,
+    ':by': userId,
+    ':gsi1pk': ref.gsi1pk,
+    ':gsi1sk': ref.gsi1sk,
+  };
+  const sets = ['#updatedAt = :now', '#updatedBy = :by', '#gsi1pk = :gsi1pk', '#gsi1sk = :gsi1sk'];
+  const merged: Record<string, string> = { ...flow.editedAt };
+  let written = 0;
+  let timed = false;
+  for (const [key, value] of Object.entries(changes)) {
+    const incoming = editedAt?.[key as keyof FlowEditedAt];
+    const seen = flow.editedAt?.[key as keyof FlowEditedAt];
+    if (incoming !== undefined && seen !== undefined && incoming < seen) {
+      continue;
+    }
+    names[`#${key}`] = key;
+    values[`:${key}`] = value;
+    sets.push(`#${key} = :${key}`);
+    written += 1;
+    if (incoming !== undefined) {
+      merged[key] = incoming;
+      timed = true;
+    }
+  }
+  const conditions = ['attribute_exists(pk)', 'attribute_not_exists(deletedAt)'];
+  if (timed) {
+    names['#editedAt'] = 'editedAt';
+    names['#rev'] = 'rev';
+    values[':editedAt'] = merged;
+    values[':zero'] = 0;
+    values[':one'] = 1;
+    sets.push('#editedAt = :editedAt', '#rev = if_not_exists(#rev, :zero) + :one');
+    if (flow.rev === undefined) {
+      conditions.push('attribute_not_exists(#rev)');
+    } else {
+      values[':readRev'] = flow.rev;
+      conditions.push('#rev = :readRev');
+    }
+  }
+  return {
+    updateExpression: `SET ${sets.join(', ')}`,
+    conditionExpression: conditions.join(' AND '),
+    names,
+    values,
+    written,
+    guarded: timed,
+  };
+}
 
 // Positions in the updateFlow transaction.
 const UPDATE_FLOW = 0;
@@ -368,76 +447,25 @@ export async function updateFlow(
           throw new Refusal('not_found');
         }
         const { flow, role } = found;
-        const ref = refGsi(caller.userId, 'FLOW', id);
-        const names: Record<string, string> = {
-          '#updatedAt': 'updatedAt',
-          '#updatedBy': 'updatedBy',
-          '#gsi1pk': 'gsi1pk',
-          '#gsi1sk': 'gsi1sk',
-        };
-        const values: Record<string, unknown> = {
-          ':now': clock.now().toISOString(),
-          ':by': caller.userId,
-          ':gsi1pk': ref.gsi1pk,
-          ':gsi1sk': ref.gsi1sk,
-        };
-        const sets = [
-          '#updatedAt = :now',
-          '#updatedBy = :by',
-          '#gsi1pk = :gsi1pk',
-          '#gsi1sk = :gsi1sk',
-        ];
-        // A key is skipped when this edit is older than the time already stored for it (#1096).
-        // No incoming time, or no stored time, writes as before.
-        const stored = flow.editedAt ?? {};
-        const guarded: string[] = [];
-        for (const [key, value] of Object.entries({ ...input.facts, ...input.details })) {
-          const incoming = editedAt?.[key as keyof FlowEditedAt];
-          const seen = stored[key as keyof FlowEditedAt];
-          if (incoming !== undefined && seen !== undefined && incoming < seen) {
-            continue;
-          }
-          names[`#${key}`] = key;
-          values[`:${key}`] = value;
-          sets.push(`#${key} = :${key}`);
-          if (incoming !== undefined) {
-            guarded.push(key);
-          }
-        }
-        if (sets.length === BASE_SETS) {
+        const built = buildFlowUpdate(
+          flow,
+          { ...input.facts, ...input.details },
+          editedAt,
+          clock.now().toISOString(),
+          caller.userId,
+        );
+        if (built.written === 0) {
           throw new Unchanged(found);
-        }
-        // The time is written with the value. The write also needs the stored time to still be no
-        // newer than ours, so a writer that got in after our read makes this fail and run again.
-        const conditions = ['attribute_exists(pk)', 'attribute_not_exists(deletedAt)'];
-        if (guarded.length > 0) {
-          names['#editedAt'] = 'editedAt';
-          if (flow.editedAt) {
-            for (const key of guarded) {
-              names[`#e_${key}`] = key;
-              values[`:e_${key}`] = editedAt?.[key as keyof FlowEditedAt];
-              sets.push(`#editedAt.#e_${key} = :e_${key}`);
-              conditions.push(`(attribute_not_exists(#editedAt.#e_${key}) OR #editedAt.#e_${key} <= :e_${key})`);
-            }
-          } else {
-            const map: Record<string, string | undefined> = {};
-            for (const key of guarded) {
-              map[key] = editedAt?.[key as keyof FlowEditedAt];
-            }
-            values[':editedAt'] = map;
-            sets.push('#editedAt = :editedAt');
-            conditions.push('attribute_not_exists(#editedAt)');
-          }
         }
         const items: TransactItem[] = [
           {
             Update: {
               TableName: table,
               Key: flowKey(flow.ownerId, id),
-              UpdateExpression: `SET ${sets.join(', ')}`,
-              ConditionExpression: conditions.join(' AND '),
-              ExpressionAttributeNames: names,
-              ExpressionAttributeValues: values,
+              UpdateExpression: built.updateExpression,
+              ConditionExpression: built.conditionExpression,
+              ExpressionAttributeNames: built.names,
+              ExpressionAttributeValues: built.values,
             },
           },
         ];
@@ -451,7 +479,7 @@ export async function updateFlow(
             },
           });
         }
-        return { items, value: role, ...(guarded.length > 0 ? { retryOn: [UPDATE_FLOW] } : {}) };
+        return { items, value: role, ...(built.guarded ? { retryOn: [UPDATE_FLOW] } : {}) };
       },
       options,
     );

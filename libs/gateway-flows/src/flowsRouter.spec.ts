@@ -237,7 +237,8 @@ describe('flows router (real callData, fetch stubbed)', () => {
 
     it('sends no editedAt arg when the body has none', async () => {
       await send('PATCH', patchUrl, { personName: 'Nana' });
-      expect(dataCalls[0]!.body.args).toEqual({ id: FLOW_ID, patch: { personName: 'Nana' } });
+      expect(dataCalls[0]!.body.args).toStrictEqual({ id: FLOW_ID, patch: { personName: 'Nana' } });
+      expect(Object.keys(dataCalls[0]!.body.args)).not.toContain('editedAt');
     });
 
     it('turns a time with no milliseconds into the normal form', async () => {

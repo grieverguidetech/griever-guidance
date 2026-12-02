@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { FLOW_DETAIL_MAX_LENGTH, FLOW_DETAIL_TEXT_KEYS } from '@griever/shared';
+import { FLOW_DETAIL_MAX_LENGTH, FLOW_DETAIL_TEXT_KEYS, SYNCED_KEYS } from '@griever/shared';
 import { DeleteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 
 import { fixedClock } from '../clock.js';
@@ -15,7 +15,7 @@ import {
   table,
   up,
 } from '../testing/localTable.js';
-import { createFlow, listFlows, updateFlow } from './flows.js';
+import { buildFlowUpdate, createFlow, listFlows, updateFlow } from './flows.js';
 
 const clock = fixedClock('2026-10-24T00:00:00.000Z');
 const OWNER = 'user_owner1';
@@ -739,8 +739,8 @@ describe.runIf(up)('edit times on DynamoDB Local', () => {
               new UpdateCommand({
                 TableName: table,
                 Key: flowKey(E_OWNER, id),
-                UpdateExpression: 'SET personName = :n, editedAt.personName = :t',
-                ExpressionAttributeValues: { ':n': 'Latest', ':t': T3 },
+                UpdateExpression: 'SET personName = :n, editedAt.personName = :t, rev = if_not_exists(rev, :zero) + :one',
+                ExpressionAttributeValues: { ':n': 'Latest', ':t': T3, ':zero': 0, ':one': 1 },
               }),
             );
           }
@@ -750,6 +750,80 @@ describe.runIf(up)('edit times on DynamoDB Local', () => {
     );
     expect(result).toEqual({ ok: true, value: expect.objectContaining({ facts: expect.objectContaining({ personName: 'Latest' }) }) });
     expect(await stored(id)).toMatchObject({ personName: 'Latest', editedAt: { personName: T3 } });
+  });
+
+  it('keeps the times of both writers when another writer changes the map between the read and the write', async () => {
+    const id = await seed({ personName: T1 });
+    const result = await updateFlow(
+      doc, table, caller(E_OWNER), id, { personName: 'Mine' }, clock,
+      {
+        sleep: async () => undefined,
+        beforeCommit: async (attempt) => {
+          if (attempt === 1) {
+            await doc.send(
+              new UpdateCommand({
+                TableName: table,
+                Key: flowKey(E_OWNER, id),
+                UpdateExpression: 'SET serviceReady = :v, editedAt.serviceReady = :t, rev = if_not_exists(rev, :zero) + :one',
+                ExpressionAttributeValues: { ':v': true, ':t': T3, ':zero': 0, ':one': 1 },
+              }),
+            );
+          }
+        },
+      },
+      { personName: T2 },
+    );
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ facts: expect.objectContaining({ personName: 'Mine', serviceReady: true }) }) });
+    expect(await stored(id)).toMatchObject({ personName: 'Mine', serviceReady: true, editedAt: { personName: T2, serviceReady: T3 }, rev: 2 });
+  });
+
+  it('gives not_found when the person is soft-deleted between the read and the write, with editedAt', async () => {
+    const id = await seed({ personName: T1 });
+    const result = await updateFlow(
+      doc, table, caller(E_OWNER), id, { personName: 'Late' }, clock,
+      {
+        sleep: async () => undefined,
+        beforeCommit: async () => {
+          await doc.send(
+            new UpdateCommand({
+              TableName: table,
+              Key: flowKey(E_OWNER, id),
+              UpdateExpression: 'SET deletedAt = :d',
+              ExpressionAttributeValues: { ':d': '2026-10-20T00:00:00.000Z' },
+            }),
+          );
+        },
+      },
+      { personName: T2 },
+    );
+    expect(result).toEqual({ ok: false, code: 'not_found' });
+    expect(await stored(id)).toMatchObject({ personName: 'Grandma', editedAt: { personName: T1 } });
+  });
+
+  it('gives not_found when the member is removed between the read and the write, with editedAt', async () => {
+    const id = await seed({ personName: T1 });
+    const result = await updateFlow(
+      doc, table, caller(E_MEMBER), id, { personName: 'Late' }, clock,
+      {
+        beforeCommit: async () => {
+          await doc.send(new DeleteCommand({ TableName: table, Key: memberOfKey(E_MEMBER) }));
+        },
+      },
+      { personName: T2 },
+    );
+    expect(result).toEqual({ ok: false, code: 'not_found' });
+    expect(await stored(id)).toMatchObject({ personName: 'Grandma', editedAt: { personName: T1 } });
+    await rawPut({ ...memberOfKey(E_MEMBER), entity: 'MEMBER_OF', ownerId: E_OWNER });
+  });
+
+  it('writes all synced keys with times against a seeded map, in one request', async () => {
+    const everyTime = Object.fromEntries(SYNCED_KEYS.map((key) => [key, T1]));
+    const id = await seed(everyTime);
+    const patch = { ...flow(E_OWNER, id).facts, ...emptyDetails(), personName: 'Everything' };
+    const later = Object.fromEntries(SYNCED_KEYS.map((key) => [key, T2]));
+    const result = await updateFlow(doc, table, caller(E_OWNER), id, patch, clock, {}, later);
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ facts: expect.objectContaining({ personName: 'Everything' }) }) });
+    expect(await stored(id)).toMatchObject({ personName: 'Everything', editedAt: later, rev: 1 });
   });
 
   it('does not show editedAt in the record the app reads', async () => {
@@ -767,5 +841,38 @@ describe.runIf(up)('edit times on DynamoDB Local', () => {
     await createFlow(doc, table, caller('user_e_creator'), without, facts, clock);
     expect(await getLive(doc, table, flowKey('user_e_creator', withTimes), clock)).toMatchObject({ editedAt: { personName: T2, serviceReady: T1 } });
     expect(await getLive(doc, table, flowKey('user_e_creator', without), clock)).not.toHaveProperty('editedAt');
+  });
+});
+
+describe('the update expressions stay inside the DynamoDB limits (#1096)', () => {
+  const T = '2026-10-10T10:00:00.000Z';
+  const id = '33333333-3333-4333-8333-333333333333';
+  const operators = (text: string) => (text.match(/=|<|>|\bOR\b|\bAND\b|\+|attribute_\w+|if_not_exists/g) ?? []).length;
+
+  it.each([
+    ['untimed', undefined],
+    ['all keys timed', Object.fromEntries(SYNCED_KEYS.map((key) => [key, T]))],
+  ])('builds an Update under 4096 bytes and 300 operators for all keys, %s', (_name, editedAt) => {
+    const item: FlowItem = { ...flow('user_size', id), ...(editedAt ? { editedAt, rev: 7 } : {}) };
+    const changes = { ...item.facts, ...emptyDetails() };
+    expect(Object.keys(changes)).toHaveLength(SYNCED_KEYS.length);
+    const built = buildFlowUpdate(item, changes, editedAt, '2026-10-24T00:00:00.000Z', 'user_size');
+    for (const text of [built.updateExpression, built.conditionExpression]) {
+      expect(Buffer.byteLength(text)).toBeLessThan(4096);
+      expect(operators(text)).toBeLessThan(300);
+    }
+    expect(built.written).toBe(SYNCED_KEYS.length);
+  });
+
+  it('uses one fixed condition however many keys are timed', () => {
+    const one = buildFlowUpdate({ ...flow('user_size', id), rev: 1 }, { personName: 'A' }, { personName: T }, T, 'user_size');
+    const all = buildFlowUpdate(
+      { ...flow('user_size', id), rev: 1 },
+      { ...flow('user_size', id).facts, ...emptyDetails() },
+      Object.fromEntries(SYNCED_KEYS.map((key) => [key, T])),
+      T,
+      'user_size',
+    );
+    expect(all.conditionExpression).toBe(one.conditionExpression);
   });
 });

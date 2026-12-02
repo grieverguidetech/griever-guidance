@@ -31,6 +31,8 @@ export interface FlowItem {
    * whether an older edit may overwrite a newer one. A key with no time here has never been given one.
    */
   editedAt?: FlowEditedAt;
+  /** Lock counter for `editedAt` writes (#1096). Absent until the first timed write. Never shown to the app. */
+  rev?: number;
   /** Set by a soft delete (#216). Absent while the person is live. */
   deletedAt?: string;
 }
@@ -85,6 +87,7 @@ export function encodeFlow(flow: FlowItem): Item {
     updatedAt: flow.updatedAt,
     updatedBy: flow.updatedBy,
     ...(flow.editedAt && Object.keys(flow.editedAt).length > 0 ? { editedAt: flow.editedAt } : {}),
+    ...(flow.rev !== undefined ? { rev: flow.rev } : {}),
     ...(flow.deletedAt ? { deletedAt: flow.deletedAt } : {}),
     ...(flow.updatedBy ? refGsi(flow.updatedBy, 'FLOW', flow.id) : {}),
   };
@@ -144,6 +147,9 @@ export function decodeFlow(item: Item): FlowItem {
   const editedAt = decodeEditedAt(item['editedAt']);
   if (editedAt) {
     flow.editedAt = editedAt;
+  }
+  if (typeof item['rev'] === 'number') {
+    flow.rev = item['rev'];
   }
   if (typeof deletedAt === 'string') {
     flow.deletedAt = deletedAt;
