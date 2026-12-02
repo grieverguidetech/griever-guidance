@@ -75,6 +75,7 @@ the role's brief.
 
 ### Known gotchas
 
+- **The data function is deployed by hand.** Any PR that changes what it accepts or returns must bump `DATA_CONTRACT_VERSION` (libs/shared/src/dataApi.ts); the deploy smoke test fails until the owner redeploys it.
 - **Inferred Nx `test` targets don't build dependencies first.** A Vitest config that doesn't
   extend `vitest.base.mts` resolves workspace packages to `dist/` and fails on a clean checkout.
 - **Spec files are excluded from `tsconfig.lib.json`** so they don't ship in `dist/`.

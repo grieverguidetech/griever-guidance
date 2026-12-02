@@ -248,7 +248,7 @@ aws lambda get-function-configuration --function-name gg-app-data --region us-ea
 curl -fsS https://api.grieversguidance.com/health
 ```
 
-If `live` is `null` or lower than `expected`, the old code is still running. The deploy smoke test
+If `live` is anything other than `expected`, the old code is still running. The deploy smoke test
 fails in the same case. Bump `DATA_CONTRACT_VERSION` (libs/shared/src/dataApi.ts) in any PR that
 changes what the data function accepts or returns.
 

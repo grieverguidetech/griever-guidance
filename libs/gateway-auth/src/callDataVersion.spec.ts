@@ -37,9 +37,22 @@ describe('callDataVersion', () => {
     ['a 404 from an old function', new Response('{"error":"not_found"}', { status: 404 })],
     ['a non-JSON body', new Response('<html>', { status: 200 })],
     ['a body with no number', new Response('{"contract":"1"}', { status: 200 })],
+    ['a body with a fraction', new Response('{"contract":1.5}', { status: 200 })],
   ])('returns null for %s', async (_name, response) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
     expect(await callDataVersion(local)).toBeNull();
+  });
+
+  it('returns null when the call is too slow', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new DOMException('timeout', 'TimeoutError')));
+        }),
+      ),
+    );
+    expect(await callDataVersion(local, 10)).toBeNull();
   });
 
   it('returns null when the network fails', async () => {

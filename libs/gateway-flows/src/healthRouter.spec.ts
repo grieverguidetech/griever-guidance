@@ -51,4 +51,36 @@ describe('health router', () => {
     expect((await health(router)).body).toEqual({ ok: true, data: { live: null, expected: DATA_CONTRACT_VERSION } });
     expect(ask).not.toHaveBeenCalled();
   });
+
+  it('asks once for two requests in a row when the answer is a number', async () => {
+    const ask = vi.fn().mockResolvedValue(DATA_CONTRACT_VERSION);
+    const router = createHealthRouter({ getDataConfig: () => config, callDataVersion: ask });
+    await health(router);
+    await health(router);
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again after 60 seconds', async () => {
+    const ask = vi.fn().mockResolvedValue(DATA_CONTRACT_VERSION);
+    let time = 1_000;
+    const router = createHealthRouter({ getDataConfig: () => config, callDataVersion: ask, now: () => time });
+    await health(router);
+    time += 59_000;
+    await health(router);
+    expect(ask).toHaveBeenCalledTimes(1);
+    time += 2_000;
+    await health(router);
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it('never caches null', async () => {
+    const ask = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(DATA_CONTRACT_VERSION);
+    const router = createHealthRouter({ getDataConfig: () => config, callDataVersion: ask });
+    expect((await health(router)).body).toEqual({ ok: true, data: { live: null, expected: DATA_CONTRACT_VERSION } });
+    expect((await health(router)).body).toEqual({
+      ok: true,
+      data: { live: DATA_CONTRACT_VERSION, expected: DATA_CONTRACT_VERSION },
+    });
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
 });

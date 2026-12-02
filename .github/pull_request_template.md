@@ -20,6 +20,7 @@ Closes #
 - [ ] Tests added for the new behavior; no `.only` / `.skip` / `.todo`
 - [ ] UI: keyboard, labels, states, focus covered; a11y-auditor reviewed
 - [ ] Copy read as a grieving user would read it; no exclamation points
+- [ ] Changes what the data function accepts or returns? Bump `DATA_CONTRACT_VERSION` (libs/shared/src/dataApi.ts) and redeploy the data function after merge
 - [ ] `REQUIREMENTS.md` / `DATA.md` / `PROCESS.md` updated if their facts changed
 
 ```
