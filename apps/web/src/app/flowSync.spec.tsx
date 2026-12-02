@@ -233,6 +233,30 @@ describe('a calm line when saves are stuck (#1098)', () => {
     }
   });
 
+  it('when this browser cannot save either, only that line shows', async () => {
+    signedIn(true);
+    serverStatus = 500;
+    window.localStorage.setItem(
+      `gg.flowQueue.v1:${USER}`,
+      JSON.stringify({ queue: { [FLOW]: { personName: 'Margaret Hayes' } }, known: [FLOW], baselines: {} }),
+    );
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    try {
+      renderApp(<App />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(40_000);
+      });
+      expect(screen.getByText(/This browser isn't saving right now/)).toBeInTheDocument();
+      expect(screen.queryByText(stuckLine)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
   it('does not show when saves reach the server', async () => {
     signedIn(true);
     renderApp(<App />);

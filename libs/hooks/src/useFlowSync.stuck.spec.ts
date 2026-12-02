@@ -108,10 +108,10 @@ async function advance(ms: number) {
 
 function setup(initial: Session[], storage: SendFlowStorage, getAccessToken: () => Promise<string | null> = async () => 'tok') {
   return renderHook(
-    (props: { sessions: Session[] }) =>
+    (props: { sessions: Session[]; userId?: string }) =>
       useFlowSync({
         sessions: props.sessions,
-        userId: USER,
+        userId: props.userId ?? USER,
         getAccessToken,
         enabled: true,
         storage,
@@ -259,5 +259,85 @@ describe('savesStuck (#1098)', () => {
     view.rerender({ sessions: [{ ...base, serviceDate: 'June 3' }] });
     await advance(STUCK_AFTER_MS * 2);
     expect(view.result.current.savesStuck).toBe(false);
+  });
+
+  it('a pull that keeps failing does not count while sends work, even when edits keep coming for over 30 s', async () => {
+    const requests = mockFetch((req) => (req.method === 'GET' ? { status: 400 } : { status: 200, body: record() }));
+    const base = session();
+    const view = setup([base], knownStorage());
+    await advance(10);
+    for (let i = 0; i < 10; i++) {
+      view.rerender({ sessions: [{ ...base, serviceDate: `June ${i + 1}` }] });
+      await advance(EDIT_DEBOUNCE_MS + 4000);
+      expect(view.result.current.savesStuck).toBe(false);
+    }
+    expect(writes(requests).length).toBeGreaterThanOrEqual(10);
+  });
+
+  it('a failed pull alone never counts, even when an edit stays queued after a send that was answered (413)', async () => {
+    mockFetch((req) => (req.method === 'GET' ? { status: 400 } : { status: 413, body: { error: 'big' } }));
+    const base = session();
+    const view = setup([base], knownStorage());
+    await advance(10);
+    view.rerender({ sessions: [{ ...base, serviceDate: 'June 3' }] });
+    await advance(EDIT_DEBOUNCE_MS + STUCK_AFTER_MS * 2);
+    // The server answered the send, so the line stays off (a per-person soft failure is accepted).
+    expect(view.result.current.savesStuck).toBe(false);
+  });
+
+  it('offline (the flush is not allowed) counts: the line shows after 30 s', async () => {
+    mockFetch(() => 'offline');
+    const base = session();
+    const view = setup([base], knownStorage());
+    await advance(10);
+    view.rerender({ sessions: [{ ...base, serviceDate: 'June 3' }] });
+    await advance(EDIT_DEBOUNCE_MS + STUCK_AFTER_MS + 10);
+    expect(view.result.current.savesStuck).toBe(true);
+  });
+
+  it('a new sign-in (userId change) never carries the line over', async () => {
+    mockFetch(() => ({ status: 503 }));
+    const base = session();
+    const view = setup([base], knownStorage());
+    await advance(10);
+    view.rerender({ sessions: [{ ...base, serviceDate: 'June 3' }] });
+    await advance(EDIT_DEBOUNCE_MS + STUCK_AFTER_MS + 10);
+    expect(view.result.current.savesStuck).toBe(true);
+    view.rerender({ sessions: [base], userId: 'user_other' });
+    expect(view.result.current.savesStuck).toBe(false);
+  });
+});
+
+describe('creates while the pull fails (#1098)', () => {
+  it('a new person edited after a failed pull is created with a POST', async () => {
+    const requests = mockFetch((req) => (req.method === 'GET' ? { status: 500 } : { status: 201, body: record() }));
+    const base = session();
+    const view = setup([base], memoryStorage());
+    await advance(EDIT_DEBOUNCE_MS + 10);
+    expect(writes(requests)).toEqual([]);
+    view.rerender({ sessions: [{ ...base, serviceDate: 'June 3' }] });
+    await advance(EDIT_DEBOUNCE_MS + 10);
+    expect(writes(requests).map((r) => r.method)).toEqual(['POST']);
+    expect(writes(requests)[0].body).toMatchObject({ id: FLOW, personName: 'Margaret Hayes', serviceDate: 'June 3' });
+  });
+
+  it('POST 409 then PATCH 404 drops the queue entry and sends no second POST', async () => {
+    const requests = mockFetch((req) => {
+      if (req.method === 'GET') {
+        return { status: 500 };
+      }
+      if (req.method === 'POST') {
+        return { status: 409, body: { error: 'exists' } };
+      }
+      return { status: 404, body: { error: 'gone' } };
+    });
+    const storage = memoryStorage({
+      [flowQueueKey(USER)]: JSON.stringify({ queue: { [FLOW]: { serviceDate: 'June 3' } }, known: [], baselines: { [FLOW]: toSyncedFields(session()) } }),
+    });
+    setup([session({ serviceDate: 'June 3' })], storage);
+    await advance(EDIT_DEBOUNCE_MS + 10);
+    expect(writes(requests).map((r) => r.method)).toEqual(['POST', 'PATCH']);
+    await advance(BACKOFF_START_MS * 8);
+    expect(writes(requests).map((r) => r.method)).toEqual(['POST', 'PATCH']);
   });
 });
