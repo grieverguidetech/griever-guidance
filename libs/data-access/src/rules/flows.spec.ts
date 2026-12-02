@@ -747,6 +747,53 @@ describe.runIf(up)('edit times on DynamoDB Local', () => {
     });
   });
 
+  it('skips a lone serviceReady when a newer serviceStatus is stored', async () => {
+    const id = await seed({ serviceStatus: T3, serviceReady: T1 });
+    const result = await updateFlow(doc, table, caller(E_OWNER), id, { serviceReady: true }, clock, {}, { serviceReady: T2 });
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ facts: expect.objectContaining({ serviceReady: false }) }) });
+    expect(await stored(id)).toMatchObject({ serviceReady: false, updatedAt: SEEDED_AT, editedAt: { serviceStatus: T3, serviceReady: T1 } });
+  });
+
+  it('writes a lone serviceStatus that is newer than both stored times, with its own time', async () => {
+    const id = await seed({ serviceStatus: T1, serviceReady: T2 });
+    await updateFlow(doc, table, caller(E_OWNER), id, { serviceStatus: 'ready' }, clock, {}, { serviceStatus: T3 });
+    expect(await stored(id)).toMatchObject({ serviceStatus: 'ready', editedAt: { serviceStatus: T3, serviceReady: T2 } });
+  });
+
+  it('skips both pair keys when one is timed and older and the other has no time', async () => {
+    const id = await seed({ serviceStatus: T2, serviceReady: T2 });
+    const result = await updateFlow(
+      doc, table, caller(E_OWNER), id,
+      { serviceStatus: 'ready', serviceReady: true },
+      clock, {}, { serviceStatus: T1 },
+    );
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ facts: expect.objectContaining({ serviceReady: false }) }) });
+    expect(await stored(id)).toMatchObject({ serviceReady: false, serviceStatus: null, updatedAt: SEEDED_AT });
+  });
+
+  it('answers busy when another writer bumps rev on every attempt, and leaves the item as it was', async () => {
+    const id = await seed({ personName: T1 });
+    const result = await updateFlow(
+      doc, table, caller(E_OWNER), id, { personName: 'Never lands' }, clock,
+      {
+        sleep: async () => undefined,
+        beforeCommit: async () => {
+          await doc.send(
+            new UpdateCommand({
+              TableName: table,
+              Key: flowKey(E_OWNER, id),
+              UpdateExpression: 'SET rev = if_not_exists(rev, :zero) + :one',
+              ExpressionAttributeValues: { ':zero': 0, ':one': 1 },
+            }),
+          );
+        },
+      },
+      { personName: T2 },
+    );
+    expect(result).toEqual({ ok: false, code: 'busy' });
+    expect(await stored(id)).toMatchObject({ personName: 'Grandma', updatedAt: SEEDED_AT, editedAt: { personName: T1 }, rev: 3 });
+  });
+
   it('writes serviceStatus and serviceReady together with the later time', async () => {
     const id = await seed({ serviceStatus: T1, serviceReady: T1 });
     await updateFlow(

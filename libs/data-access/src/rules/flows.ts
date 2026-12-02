@@ -354,8 +354,6 @@ export interface FlowUpdate {
   values: Record<string, unknown>;
   /** How many of the changes will be written. 0 means every key was older than its stored time. */
   written: number;
-  /** True when the write holds the `rev` lock (every write does), so a failed condition means "read again". */
-  guarded: boolean;
 }
 
 /**
@@ -388,10 +386,21 @@ export function buildFlowUpdate(
   const sets = ['#updatedAt = :now', '#updatedBy = :by', '#gsi1pk = :gsi1pk', '#gsi1sk = :gsi1sk'];
   const clamped = clampEditedAt(editedAt, now);
   const keys = Object.keys(changes);
-  // An incoming time older than the stored one skips the key. A key sent without a time is never
-  // skipped. If one key of the service pair is skipped, both are.
+  // An incoming time older than the stored one skips the key. A key sent without a time is not
+  // skipped, except under the pair rule. If one key of the service pair is skipped, both are. A pair
+  // key sent alone is compared with the later of the pair's two stored times, since they move together.
+  // Stored times are always toISOString() text (this code writes them), so comparing strings is valid.
+  const pairKeysInPatch = keys.filter((key) => SERVICE_PAIR.has(key as SyncedKey));
+  const pairStored = [...SERVICE_PAIR]
+    .map((key) => flow.editedAt?.[key])
+    .filter((time): time is string => time !== undefined)
+    .reduce<string | undefined>((a, b) => (a === undefined || b > a ? b : a), undefined);
   const skipped = new Set(
     keys.filter((key) => {
+      if (pairKeysInPatch.length === 1 && pairKeysInPatch[0] === key) {
+        const time = clamped[key as keyof FlowEditedAt] ?? now;
+        return pairStored !== undefined && time < pairStored;
+      }
       const incoming = clamped[key as keyof FlowEditedAt];
       const seen = flow.editedAt?.[key as keyof FlowEditedAt];
       return incoming !== undefined && seen !== undefined && incoming < seen;
@@ -435,7 +444,6 @@ export function buildFlowUpdate(
     names,
     values,
     written,
-    guarded: written > 0,
   };
 }
 
@@ -526,7 +534,9 @@ export async function updateFlow(
             },
           });
         }
-        return { items, value: role, ...(built.guarded ? { retryOn: [UPDATE_FLOW] } : {}) };
+        // Every write holds the rev lock, so a failed flow condition means "read again". If the person
+        // is deleted on the 3rd attempt the answer is busy (503), and the client's next PATCH gets 404.
+        return { items, value: role, retryOn: [UPDATE_FLOW] };
       },
       options,
     );

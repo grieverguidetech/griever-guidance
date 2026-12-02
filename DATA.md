@@ -749,14 +749,16 @@ Rules:
   with the newer value. `editedAt` is not in `FlowRecord`: the app only needs the merged values, and
   the times stay on the server. Three rules (owner, 2026-12-01):
   1. **A write without a time gets the server's time.** A key sent with no time for it (an old build,
-     or a request with no `editedAt`) is never skipped, and the server stores its own `now` as that
+     or a request with no `editedAt`) is never skipped (except under rule 3, the pair), and the server stores its own `now` as that
      key's time. For an old client, arrival time is the edit time, as it was before. A later edit that
      carries an older time cannot overwrite it. `createFlow` does the same for every key it is given.
   2. **A future time is cut back.** Every incoming time is cut to `min(time, now + 5 minutes)` before it
      is compared or stored, so a device with a fast clock cannot lock a field. A time of 2099 is
      stored as now plus 5 minutes.
   3. **`serviceStatus` and `serviceReady` move together** (`withServicePair`). If either is skipped,
-     both are skipped. When both are written they get the same stored time, the later of the two.
+     both are skipped, even if the other one was sent without a time. When both are written they get the same
+     stored time, the later of the two. A pair key sent alone is compared with the later of the pair's two
+     stored times and skipped if its own (cut or stamped) time is older; if written, it stores its own time.
   Because every write carries times, every write rewrites the whole `editedAt` map and takes a numeric
   `rev` lock: the write needs `rev` to be what was read (or still absent), and it adds 1. A writer that
   got in between the read and the write makes the condition fail, and the action reads again (up to 3
