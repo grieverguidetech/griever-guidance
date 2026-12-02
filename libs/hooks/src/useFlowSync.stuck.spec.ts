@@ -119,7 +119,7 @@ function setup(initial: Session[], storage: SendFlowStorage, getAccessToken: () 
         applyRemoteFlows: vi.fn(),
         moveFlowId: vi.fn(),
       }),
-    { initialProps: { sessions: initial } },
+    { initialProps: { sessions: initial } as { sessions: Session[]; userId?: string } },
   );
 }
 
