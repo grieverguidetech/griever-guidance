@@ -13,6 +13,7 @@ import {
   flowDetailsToSessionFields,
   mergeSyncedFields,
   mergeSyncedFieldsWithChanges,
+  parseEditedAt,
   parseFlowPatch,
   parseFlowDetails,
   parseFlowFacts,
@@ -593,5 +594,38 @@ describe('pickFlowDetails and withServicePair', () => {
       'serviceStatus',
     ]);
     expect([...withServicePair(['personName'])]).toEqual(['personName']);
+  });
+});
+
+describe('parseEditedAt (#1096)', () => {
+  const T = '2026-10-10T10:00:00.000Z';
+
+  it('accepts known keys that are in the fields, and normalises the time', () => {
+    expect(parseEditedAt({ personName: T, serviceTime: '2026-10-10T10:00:00Z' }, ['personName', 'serviceTime', 'serviceReady'])).toEqual({
+      personName: T,
+      serviceTime: '2026-10-10T10:00:00.000Z',
+    });
+  });
+
+  it.each([
+    ['a key not in the fields', { serviceReady: T }],
+    ['an unknown key', { nickname: T }],
+    ['a forbidden key', { ownerId: T }],
+    ['a time that is not a string', { personName: 5 }],
+    ['a date with no time', { personName: '2026-10-10' }],
+    ['a time with an offset', { personName: '2026-10-10T10:00:00+02:00' }],
+    ['an impossible date', { personName: '2026-13-40T10:00:00.000Z' }],
+    ['30 February', { personName: '2026-02-30T10:00:00.000Z' }],
+    ['text', { personName: 'yesterday' }],
+    ['an empty object', {}],
+    ['an array', [T]],
+    ['null', null],
+  ])('refuses %s', (_name, input) => {
+    expect(parseEditedAt(input, ['personName'])).toBeNull();
+  });
+
+  it('refuses more keys than there are synced keys', () => {
+    const many = Object.fromEntries([...SYNCED_KEYS, 'extra'].map((key) => [key, T]));
+    expect(parseEditedAt(many, [...SYNCED_KEYS, 'extra'])).toBeNull();
   });
 });

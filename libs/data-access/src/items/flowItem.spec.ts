@@ -6,6 +6,7 @@ import {
   SYNCED_KEYS,
 } from '@griever/shared';
 import {
+  decodeEditedAt,
   decodeFlow,
   emptyDetails,
   encodeFlow,
@@ -362,5 +363,27 @@ describe('parseFlowInput', () => {
     ]) {
       expect(parseFlowInput(bad)).toBeNull();
     }
+  });
+});
+
+describe('editedAt on the flow item (#1096)', () => {
+  const editedAt = { personName: '2026-10-10T10:00:00.000Z', serviceReady: '2026-10-10T11:00:00.000Z' };
+
+  it('round-trips through encode and decode', () => {
+    const item = encodeFlow({ ...flow, editedAt });
+    expect(item['editedAt']).toEqual(editedAt);
+    expect(decodeFlow(item).editedAt).toEqual(editedAt);
+  });
+
+  it('writes no editedAt attribute when there are no times, and decodes none', () => {
+    expect(encodeFlow(flow)).not.toHaveProperty('editedAt');
+    expect(encodeFlow({ ...flow, editedAt: {} })).not.toHaveProperty('editedAt');
+    expect(decodeFlow(encodeFlow(flow))).not.toHaveProperty('editedAt');
+  });
+
+  it('ignores unknown keys and non-string times when reading', () => {
+    expect(decodeEditedAt({ personName: 'T', ownerId: 'T', serviceReady: 5 })).toEqual({ personName: 'T' });
+    expect(decodeEditedAt('x')).toBeUndefined();
+    expect(decodeEditedAt({})).toBeUndefined();
   });
 });

@@ -148,7 +148,7 @@ describe('running an action', () => {
     const rules = stubRules();
     const c = context(rules);
     await prepareAction('createFlow', GOOD['createFlow']!)!(c);
-    expect(rules.createFlow).toHaveBeenCalledWith(c.doc, 'gg-test', caller, ID, FACTS, c.clock);
+    expect(rules.createFlow).toHaveBeenCalledWith(c.doc, 'gg-test', caller, ID, FACTS, c.clock, {}, undefined);
     await prepareAction('createInvite', GOOD['createInvite']!)!(c);
     // The rule normalises the address itself, so the handler passes it on as sent.
     expect(rules.createInvite).toHaveBeenCalledWith(c.doc, 'gg-test', caller, 'Helper@Example.test', HASH, c.clock);
@@ -172,10 +172,10 @@ describe('running an action', () => {
     const c = context(rules);
     const facts = { ...FACTS, serviceTime: '2pm', serviceMessage: '', burialPrivate: true };
     await prepareAction('createFlow', { id: ID, facts })!(c);
-    expect(rules.createFlow).toHaveBeenCalledWith(c.doc, 'gg-test', caller, ID, facts, c.clock);
+    expect(rules.createFlow).toHaveBeenCalledWith(c.doc, 'gg-test', caller, ID, facts, c.clock, {}, undefined);
     const patch = { serviceTime: '3pm', personStatus: null };
     await prepareAction('updateFlow', { id: ID, patch })!(c);
-    expect(rules.updateFlow).toHaveBeenCalledWith(c.doc, 'gg-test', caller, ID, patch, c.clock);
+    expect(rules.updateFlow).toHaveBeenCalledWith(c.doc, 'gg-test', caller, ID, patch, c.clock, {}, undefined);
   });
 
   it('accepts the new obituary keys and refuses a bad pronoun or list', async () => {
@@ -183,9 +183,37 @@ describe('running an action', () => {
     const c = context(rules);
     const patch = { obituaryGivenName: 'Margaret', obituaryPronoun: 'they', obituarySurvivorList: '' };
     await prepareAction('updateFlow', { id: ID, patch })!(c);
-    expect(rules.updateFlow).toHaveBeenCalledWith(c.doc, 'gg-test', caller, ID, patch, c.clock);
+    expect(rules.updateFlow).toHaveBeenCalledWith(c.doc, 'gg-test', caller, ID, patch, c.clock, {}, undefined);
     expect(prepareAction('updateFlow', { id: ID, patch: { obituaryPronoun: 'it' } })).toBeNull();
     expect(prepareAction('updateFlow', { id: ID, patch: { obituaryPrecededList: 'junk' } })).toBeNull();
+  });
+
+  it('passes a checked editedAt to the rule, and refuses a bad one (#1096)', async () => {
+    const rules = stubRules();
+    const c = context(rules);
+    const T = '2026-10-10T10:00:00.000Z';
+    await prepareAction('updateFlow', { id: ID, patch: { personName: 'Nana', serviceReady: true }, editedAt: { personName: T } })!(c);
+    expect(rules.updateFlow).toHaveBeenCalledWith(c.doc, 'gg-test', caller, ID, { personName: 'Nana', serviceReady: true }, c.clock, {}, { personName: T });
+    await prepareAction('createFlow', { id: ID, facts: FACTS, editedAt: { personName: T, serviceReady: T } })!(c);
+    expect(rules.createFlow).toHaveBeenCalledWith(c.doc, 'gg-test', caller, ID, FACTS, c.clock, {}, { personName: T, serviceReady: T });
+    const patch = { personName: 'Nana' };
+    for (const editedAt of [
+      { serviceReady: T },
+      { ownerId: T },
+      { personName: 'yesterday' },
+      { personName: '2026-10-10' },
+      { personName: 5 },
+      { personName: '2026-13-40T10:00:00.000Z' },
+      {},
+      [],
+      null,
+      'x',
+    ]) {
+      expect(prepareAction('updateFlow', { id: ID, patch, editedAt })).toBeNull();
+    }
+    expect(prepareAction('createFlow', { id: ID, facts: FACTS, editedAt: { serviceMessage: T } })).toBeNull();
+    expect(prepareAction('updateFlow', { id: ID, patch, editedAt: { personName: T }, extra: 1 })).toBeNull();
+    expect(rules.updateFlow).toHaveBeenCalledTimes(1);
   });
 
   it('wraps a success as { ok, data }, and a read with no rows as null data', async () => {

@@ -1,6 +1,7 @@
 import { GetCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import {
   isUuid,
+  type FlowEditedAt,
   parseFlowFacts,
   type FlowDetails,
   type FlowRecord,
@@ -221,6 +222,7 @@ export async function createFlow(
   facts: unknown,
   clock: Clock,
   options: RunOptions = {},
+  editedAt?: FlowEditedAt,
 ): Promise<FlowResult<FlowRecordWithDetails>> {
   const input = parseFlowInput(facts);
   const parsed = input ? parseFlowFacts(input.facts) : null;
@@ -244,6 +246,7 @@ export async function createFlow(
           createdAt: now,
           updatedAt: now,
           updatedBy: caller.userId,
+          ...(editedAt ? { editedAt } : {}),
         };
         const items: TransactItem[] = [
           {
@@ -298,6 +301,18 @@ export async function createFlow(
   }
 }
 
+/** Thrown inside updateFlow when every key in the patch is older than its stored edit time: nothing is written. */
+class Unchanged extends Error {
+  readonly found: { flow: FlowItem; role: FlowRole };
+  constructor(found: { flow: FlowItem; role: FlowRole }) {
+    super('unchanged');
+    this.found = found;
+  }
+}
+
+// The four SET parts every update carries (updatedAt, updatedBy, gsi1pk, gsi1sk).
+const BASE_SETS = 4;
+
 // Positions in the updateFlow transaction.
 const UPDATE_FLOW = 0;
 const UPDATE_MEMBERSHIP = 1;
@@ -338,6 +353,7 @@ export async function updateFlow(
   patch: unknown,
   clock: Clock,
   options: RunOptions = {},
+  editedAt?: FlowEditedAt,
 ): Promise<FlowResult<FlowRecordWithDetails>> {
   const input = parseFlowInput(patch);
   if (!input || !isUuid(id)) {
@@ -371,10 +387,47 @@ export async function updateFlow(
           '#gsi1pk = :gsi1pk',
           '#gsi1sk = :gsi1sk',
         ];
+        // A key is skipped when this edit is older than the time already stored for it (#1096).
+        // No incoming time, or no stored time, writes as before.
+        const stored = flow.editedAt ?? {};
+        const guarded: string[] = [];
         for (const [key, value] of Object.entries({ ...input.facts, ...input.details })) {
+          const incoming = editedAt?.[key as keyof FlowEditedAt];
+          const seen = stored[key as keyof FlowEditedAt];
+          if (incoming !== undefined && seen !== undefined && incoming < seen) {
+            continue;
+          }
           names[`#${key}`] = key;
           values[`:${key}`] = value;
           sets.push(`#${key} = :${key}`);
+          if (incoming !== undefined) {
+            guarded.push(key);
+          }
+        }
+        if (sets.length === BASE_SETS) {
+          throw new Unchanged(found);
+        }
+        // The time is written with the value. The write also needs the stored time to still be no
+        // newer than ours, so a writer that got in after our read makes this fail and run again.
+        const conditions = ['attribute_exists(pk)', 'attribute_not_exists(deletedAt)'];
+        if (guarded.length > 0) {
+          names['#editedAt'] = 'editedAt';
+          if (flow.editedAt) {
+            for (const key of guarded) {
+              names[`#e_${key}`] = key;
+              values[`:e_${key}`] = editedAt?.[key as keyof FlowEditedAt];
+              sets.push(`#editedAt.#e_${key} = :e_${key}`);
+              conditions.push(`(attribute_not_exists(#editedAt.#e_${key}) OR #editedAt.#e_${key} <= :e_${key})`);
+            }
+          } else {
+            const map: Record<string, string | undefined> = {};
+            for (const key of guarded) {
+              map[key] = editedAt?.[key as keyof FlowEditedAt];
+            }
+            values[':editedAt'] = map;
+            sets.push('#editedAt = :editedAt');
+            conditions.push('attribute_not_exists(#editedAt)');
+          }
         }
         const items: TransactItem[] = [
           {
@@ -382,8 +435,7 @@ export async function updateFlow(
               TableName: table,
               Key: flowKey(flow.ownerId, id),
               UpdateExpression: `SET ${sets.join(', ')}`,
-              ConditionExpression:
-                'attribute_exists(pk) AND attribute_not_exists(deletedAt)',
+              ConditionExpression: conditions.join(' AND '),
               ExpressionAttributeNames: names,
               ExpressionAttributeValues: values,
             },
@@ -399,7 +451,7 @@ export async function updateFlow(
             },
           });
         }
-        return { items, value: role };
+        return { items, value: role, ...(guarded.length > 0 ? { retryOn: [UPDATE_FLOW] } : {}) };
       },
       options,
     );
@@ -426,6 +478,10 @@ export async function updateFlow(
   } catch (error) {
     if (error instanceof Refusal) {
       return { ok: false, code: error.code };
+    }
+    if (error instanceof Unchanged) {
+      // Every key was older than what is stored: answer the current record and write nothing.
+      return { ok: true, value: toRecord(error.found.flow, error.found.role) };
     }
     throw error;
   }

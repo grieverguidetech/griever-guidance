@@ -213,6 +213,63 @@ describe('flows router (real callData, fetch stubbed)', () => {
     });
   });
 
+  describe('editedAt (#1096)', () => {
+    const T = '2026-10-10T10:00:00.000Z';
+    const patchUrl = `/flows/${FLOW_ID}`;
+
+    it('PATCH passes a good editedAt to the data function as its own arg', async () => {
+      const res = await send('PATCH', patchUrl, { personName: 'Nana', serviceReady: true, editedAt: { personName: T } });
+      expect(res.status).toBe(200);
+      expect(dataCalls[0]!.body).toEqual({
+        action: 'updateFlow',
+        args: { id: FLOW_ID, patch: { personName: 'Nana', serviceReady: true }, editedAt: { personName: T } },
+      });
+    });
+
+    it('POST passes a good editedAt and keeps the id separate', async () => {
+      const res = await send('POST', '/flows', { id: FLOW_ID, ...FACTS, editedAt: { personName: T, serviceReady: T } });
+      expect(res.status).toBe(201);
+      expect(dataCalls[0]!.body).toEqual({
+        action: 'createFlow',
+        args: { id: FLOW_ID, facts: FACTS, editedAt: { personName: T, serviceReady: T } },
+      });
+    });
+
+    it('sends no editedAt arg when the body has none', async () => {
+      await send('PATCH', patchUrl, { personName: 'Nana' });
+      expect(dataCalls[0]!.body.args).toEqual({ id: FLOW_ID, patch: { personName: 'Nana' } });
+    });
+
+    it('turns a time with no milliseconds into the normal form', async () => {
+      await send('PATCH', patchUrl, { personName: 'Nana', editedAt: { personName: '2026-10-10T10:00:00Z' } });
+      expect(dataCalls[0]!.body.args['editedAt']).toEqual({ personName: T });
+    });
+
+    const manyKeys = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`key${i}`, T]));
+    it.each([
+      ['an unknown key', { personName: 'A', editedAt: { nickname: T } }],
+      ['a key that is not in the patch', { personName: 'A', editedAt: { serviceReady: T } }],
+      ['a forbidden key', { personName: 'A', editedAt: { ownerId: T } }],
+      ['a bad time', { personName: 'A', editedAt: { personName: 'yesterday' } }],
+      ['a time that is not a string', { personName: 'A', editedAt: { personName: 5 } }],
+      ['an empty object', { personName: 'A', editedAt: {} }],
+      ['an array', { personName: 'A', editedAt: [T] }],
+      ['null', { personName: 'A', editedAt: null }],
+      ['a huge object', { personName: 'A', editedAt: manyKeys }],
+      ['editedAt with no fields', { editedAt: { personName: T } }],
+    ])('PATCH is 400 for %s and makes no data call', async (_name, body) => {
+      expect((await send('PATCH', patchUrl, body)).status).toBe(400);
+      expect(dataCalls).toHaveLength(0);
+    });
+
+    it('POST is 400 for a bad editedAt and makes no data call', async () => {
+      for (const editedAt of [{ nickname: T }, { personName: 'x' }, { serviceTime: T }, manyKeys]) {
+        expect((await send('POST', '/flows', { id: FLOW_ID, ...FACTS, editedAt })).status).toBe(400);
+      }
+      expect(dataCalls).toHaveLength(0);
+    });
+  });
+
   describe('DELETE /flows/:id', () => {
     it('is 204 with an empty body, calling deleteFlow as the caller', async () => {
       dataAnswer = () => ok(null);

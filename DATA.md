@@ -723,6 +723,25 @@ Rules:
   array as before, so installed builds keep working. The gateway sends the data function
   `listFlows` with `{ includeRemoved: true }`; an older data function refuses that arg, so redeploy the
   data function before a client asks for it.
+- **Per-key edit times (#1096).** `PATCH /flows/:id` and `POST /flows` accept an optional `editedAt`:
+  `{ [syncedKey]: ISO-8601 UTC time }`. The gateway refuses (400) an `editedAt` that is not a plain
+  object, is empty, has a key that is not a synced key or is not also in the same request's fields, or
+  has a time that is not a real ISO-8601 UTC time (`parseEditedAt`, `libs/shared/src/flowDetails.ts`).
+  The data function keeps a map of these times on the flow item (`editedAt`, per key). For each key in
+  a patch: when the request has a time for that key AND a time is stored for it AND the incoming one is
+  older, the key is skipped and the stored value stays. Otherwise the value is written, and the incoming
+  time is stored (an equal time writes). A request with no `editedAt` writes every key as before and
+  leaves the stored times alone. If every key is skipped, nothing is written (`updatedAt` and
+  `updatedBy` do not change). The answer is always the full current record, so a skipped key comes back
+  with the newer value. The write is guarded by the stored time, so a newer edit that lands between the
+  read and the write makes the write run again (it then skips). `editedAt` is not in `FlowRecord`: the
+  app only needs the merged values, and the times stay on the server.
+  - **Device clocks decide the order between devices** (accepted by the owner, 2026-12-01). A device
+    with a wrong clock can win or lose. The server never replaces a client's time with its own.
+  - **Deploy order.** The contract is 2 (`DATA_CONTRACT_VERSION`). Redeploy the data function first (the
+    owner does it; until then the deploy smoke is red, #1097). An old data function refuses an
+    `editedAt` arg (400), so no client may send it before that. The client change is a separate ticket
+    that merges only after the data function is live. Old clients send no `editedAt` and keep working.
 - **Invites** (`rules/invites.ts`) last 7 days. An owner can create at most 10 in any 24 hours and
   have at most 20 open at once. Only an owner with a verified email can invite.
 - **Joining** (`rules/acceptInvite.ts`). An invite works once, only for the invited email with
