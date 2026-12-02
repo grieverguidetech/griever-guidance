@@ -42,7 +42,7 @@ export interface UseFlowSyncOptions {
   client?: FlowSyncClient;
 }
 
-/** For tests only. Nothing in the UI reads it (C5: no visible sync state). */
+/** Mostly for tests. The one thing the UI reads is `savesStuck` (#1098); C5 still holds: no spinner, no "saved" toast. */
 export interface UseFlowSyncResult {
   lastError: FlowsFailureReason | null;
   /** True once the first pull of this sign-in has been applied. The editor's landing waits for it, briefly. */
@@ -59,6 +59,11 @@ export interface UseFlowSyncResult {
    * Does nothing when sync is off or nothing is queued. After a 429 it still waits for the backoff.
    */
   flushNow: () => void;
+  /**
+   * True when edits have waited in the queue for more than STUCK_AFTER_MS while the server could not be
+   * reached or refused them. Clears after a good save. The web shows one calm line for it (#1098).
+   */
+  savesStuck: boolean;
 }
 
 export const FLOW_QUEUE_STORAGE_KEY = 'gg.flowQueue.v1';
@@ -69,8 +74,13 @@ export const BACKOFF_MAX_MS = 300_000;
 export const PULL_INTERVAL_MS = 600_000;
 export const EDIT_DEBOUNCE_MS = 1_000;
 export const REQUEST_TIMEOUT_MS = 15_000;
+/** How long edits may wait on a failing server before the app says so. */
+export const STUCK_AFTER_MS = 30_000;
 
 type Pending = Partial<SyncedFields>;
+
+/** The answer of one pull. `reason` says why it failed, so the cycle never reads state another pull may overwrite. */
+type PullOutcome = { status: 'done' | 'stale' } | { status: 'failed'; reason?: FlowsFailureReason };
 
 /** Only the keys whose value differs, taken from `after`. Facts and details alike. */
 function diffSynced(before: SyncedFields, after: SyncedFields): Pending {
@@ -398,6 +408,7 @@ export function useFlowSync(options: UseFlowSyncOptions): UseFlowSyncResult {
   const [lastError, setLastError] = useState<FlowsFailureReason | null>(null);
   const [pulledFor, setPulledFor] = useState<string | null>(null);
   const [pullCount, setPullCount] = useState(0);
+  const [savesStuck, setSavesStuck] = useState(false);
   const latest = useRef(options);
   latest.current = options;
   const stateRef = useRef<SyncState | null>(null);
@@ -419,6 +430,7 @@ export function useFlowSync(options: UseFlowSyncOptions): UseFlowSyncResult {
   useEffect(() => {
     if (!active) {
       setPulledFor(null);
+      setSavesStuck(false);
     }
   }, [active]);
 
@@ -463,6 +475,37 @@ export function useFlowSync(options: UseFlowSyncOptions): UseFlowSyncResult {
     let softFailure = false;
     // True while the last write got a 429. Edits then must not replace the backoff timer.
     let rateLimited = false;
+    // Edits waiting while sends fail: after STUCK_AFTER_MS the hook reports savesStuck.
+    let stuckTimer: ReturnType<typeof setTimeout> | undefined;
+    let stuckShown = false;
+    // `failing` is about SENDS only: a failed pull alone never counts. A per-person soft failure (the cycle
+    // carries on with the next person) clears the line while that person's edits stay queued; accepted.
+    const watchStuck = (failing: boolean) => {
+      if (!alive) {
+        return;
+      }
+      const queued = (stateRef.current?.queue.size ?? 0) > 0;
+      if (!failing || !queued) {
+        if (stuckTimer !== undefined) {
+          clearTimeout(stuckTimer);
+          stuckTimer = undefined;
+        }
+        if (stuckShown) {
+          stuckShown = false;
+          setSavesStuck(false);
+        }
+        return;
+      }
+      if (stuckTimer === undefined && !stuckShown) {
+        stuckTimer = setTimeout(() => {
+          stuckTimer = undefined;
+          if ((stateRef.current?.queue.size ?? 0) > 0) {
+            stuckShown = true;
+            setSavesStuck(true);
+          }
+        }, STUCK_AFTER_MS);
+      }
+    };
     const fail = (reason: FlowsFailureReason | null) => {
       setLastError((prev) => (prev === reason ? prev : reason));
     };
@@ -484,20 +527,20 @@ export function useFlowSync(options: UseFlowSyncOptions): UseFlowSyncResult {
      * answer may be older than the reason for asking (a leave, #223), so it is not applied at all and
      * the cycle pulls again. 'failed' backs off.
      */
-    const pull = async (accessToken: string): Promise<'done' | 'stale' | 'failed'> => {
+    const pull = async (accessToken: string): Promise<PullOutcome> => {
       const asked = pullAsks;
       const seq = ++pullSeq;
       const result = await withTimeout((signal) => client().listFlows(accessToken, signal), offline, inFlight);
-      if (!alive) return 'failed';
+      if (!alive) return { status: 'failed' };
       if (!result.ok) {
         fail(result.reason);
-        return 'failed';
+        return { status: 'failed', reason: result.reason };
       }
       if (asked !== pullAsks) {
-        return 'stale';
+        return { status: 'stale' };
       }
       if (seq < appliedSeq) {
-        return 'done';
+        return { status: 'done' };
       }
       appliedSeq = seq;
       const state = getState();
@@ -545,7 +588,7 @@ export function useFlowSync(options: UseFlowSyncOptions): UseFlowSyncResult {
       latest.current.applyRemoteFlows({ flows, dropped: result.dropped }, userId, pendingByFlow, dropIds);
       setPulledFor(userId);
       setPullCount((count) => count + 1);
-      return 'done';
+      return { status: 'done' };
     };
 
     /** Sends every queued flow. Returns false when a retryable failure means "stop and back off". */
@@ -655,19 +698,36 @@ export function useFlowSync(options: UseFlowSyncOptions): UseFlowSyncResult {
           let ok = accessToken !== null;
           if (!ok) fail('signed_out'); // no token yet: back off and ask again
           softFailure = false;
+          // A failed pull still counts as a failed cycle (backoff, retry). It stops the flush only when the
+          // failure says the flush cannot work either: no network, no session, or the write limit (#1098).
+          // Any other answer (400, 5xx) is about the pull alone, so edits are still sent.
+          let pullOk = true;
+          let pullReason: FlowsFailureReason | undefined;
           if (accessToken && needPull) {
             const pulled = await pull(accessToken);
-            if (pulled === 'done') needPull = false;
-            else if (pulled === 'failed') ok = false;
+            if (pulled.status === 'done') needPull = false;
+            else if (pulled.status === 'failed') {
+              pullOk = false;
+              pullReason = pulled.reason;
+            }
           }
-          if (alive && ok && accessToken) ok = await flush(accessToken);
+          const flushAllowed =
+            pullOk || (pullReason !== 'offline' && pullReason !== 'signed_out' && pullReason !== 'rate_limited');
+          if (!pullOk) rateLimited = pullReason === 'rate_limited';
+          let flushOk = true;
+          const flushRan = alive && ok && !!accessToken && flushAllowed;
+          if (flushRan) flushOk = await flush(accessToken as string);
+          // Sends are what count for the stuck line: no token, a blocked flush or a failed flush.
+          const sendFailed = !ok || !flushAllowed || !flushOk;
+          ok = ok && pullOk && flushOk;
           // A 403/404 asks for a pull straight away.
-          if (alive && ok && needPull && accessToken) {
+          if (alive && flushOk && needPull && accessToken && flushAllowed && pullOk) {
             const pulled = await pull(accessToken);
-            if (pulled === 'done') needPull = false;
-            else if (pulled === 'failed') ok = false;
+            if (pulled.status === 'done') needPull = false;
+            else if (pulled.status === 'failed') ok = false;
           }
           if (!alive) break;
+          watchStuck(sendFailed);
           if (ok) {
             failures = 0;
             rateLimited = false;
@@ -681,6 +741,7 @@ export function useFlowSync(options: UseFlowSyncOptions): UseFlowSyncResult {
         } while (again);
       } catch {
         // Never thrown to the app (C5). The next wake or timer tries again.
+        watchStuck(true);
       } finally {
         running = false;
       }
@@ -717,13 +778,13 @@ export function useFlowSync(options: UseFlowSyncOptions): UseFlowSyncResult {
             return false;
           }
           const pulled = await pull(accessToken);
-          if (pulled === 'done') {
+          if (pulled.status === 'done') {
             needPull = false;
             failures = 0;
             fail(null);
             return true;
           }
-          if (pulled === 'failed') {
+          if (pulled.status === 'failed') {
             return false;
           }
         }
@@ -758,6 +819,11 @@ export function useFlowSync(options: UseFlowSyncOptions): UseFlowSyncResult {
       kickRef.current = () => undefined;
       pullNowRef.current = async () => false;
       if (timer !== undefined) clearTimeout(timer);
+      if (stuckTimer !== undefined) clearTimeout(stuckTimer);
+      stuckTimer = undefined;
+      // A new sign-in (userId change) never inherits the line.
+      stuckShown = false;
+      setSavesStuck(false);
       clearInterval(interval);
       // Abort every request still in flight; `alive` is false, so their results are ignored.
       for (const cancel of [...inFlight]) cancel();
@@ -769,7 +835,7 @@ export function useFlowSync(options: UseFlowSyncOptions): UseFlowSyncResult {
     };
   }, [active, userId]);
 
-  return { lastError, pulled: active && pulledFor === userId, pullNow, pullCount, flushNow };
+  return { lastError, pulled: active && pulledFor === userId, pullNow, pullCount, flushNow, savesStuck: active && savesStuck };
 }
 
 /**

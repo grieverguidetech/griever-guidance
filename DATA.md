@@ -515,8 +515,11 @@ saving; announcing it invites doubt. The **only** places sync surfaces in the UI
 - The previous-sessions picker, when the list can't be fetched: "We can't reach your other sessions
   right now. What you're working on is safe on this phone."
 - The session-swap failure above.
+- A calm line on the web when saved edits have not reached the server for more than 30 s (#1098;
+  see §7 "A failed pull no longer holds back saves").
 
-A failed background flush retries with backoff (1s → 2s → 4s → … capped 5 min) and says nothing.
+A failed background flush retries with backoff (5 s → 10 s → 20 s → … capped 5 min). It says nothing,
+except the calm line above once edits have waited more than 30 s.
 
 ---
 
@@ -714,8 +717,19 @@ Rules:
   `GET /flows` runs on start, on wake and every 10 minutes, one request at a time with sends, and
   goes to `applyRemoteFlows` with the pending keys so a pull never overwrites an unsent edit. A
   pull with unreadable records (`dropped > 0`) removes nothing. Nothing is shown to the user (C5, dropped 2026-10-30; the sync still stays quiet).
-  Nothing is sent until the first pull has worked (a failed pull holds back every send, not only
-  creates), so a person the server already has is not created again.
+  A failed pull no longer holds back saves (#1098; for a week a data function that answered every pull
+  with `400` left every web edit waiting on the device). The cycle still counts as failed, so the pull is
+  asked again after the backoff, but the queue is sent in the same cycle, unless the pull failed
+  with `offline` or `signed_out` (the send cannot work either) or `rate_limited` (the cycle keeps
+  backing off). A person the server already has is still not created twice: a person queued for
+  creation may now be sent before any pull has worked, but a create for an id the server holds gets
+  `409`, then `known` is set and the same edit goes as a PATCH. If that PATCH gets `404` (the person
+  was deleted), the queue entry is dropped and no second create is sent.
+  When edits have waited more than 30 s and sends keep failing (offline included; a failed pull alone
+  does not count), the web shows one calm status line ("saved in this browser ... will reach your
+  account when we can connect again", a polite live region, hidden while the browser itself cannot
+  save). It clears after a send works or the queue is empty. A per-person soft failure also clears it
+  while that person's edits stay queued (accepted).
   `GET /flows?include=removed` (#1088) answers `{ flows, removed }`. `removed` holds the ids of the
   caller's OWN people that are soft-deleted and whose 90-day `ttl` has not passed. It is read from the
   same owner query as `flows` (no extra read). A member and a stranger always get `removed: []`; another

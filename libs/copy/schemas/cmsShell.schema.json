@@ -27,6 +27,7 @@
     "saveLine",
     "saveLineSynced",
     "saveFailed",
+    "savesStuck",
     "backToOverview",
     "comingLater",
     "markReady",
@@ -144,6 +145,9 @@
       "$ref": "#/$defs/text"
     },
     "saveFailed": {
+      "$ref": "#/$defs/text"
+    },
+    "savesStuck": {
       "$ref": "#/$defs/text"
     },
     "backToOverview": {

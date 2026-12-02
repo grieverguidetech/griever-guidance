@@ -57,6 +57,7 @@ interface Call {
 let calls: Call[] = [];
 let gatewayDown = false;
 let serverHasNothing = false;
+let serverStatus = 200;
 
 function stubGateway() {
   vi.stubGlobal(
@@ -67,6 +68,9 @@ function stubGateway() {
       calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : null });
       if (gatewayDown) {
         throw new TypeError('Failed to fetch');
+      }
+      if (serverStatus !== 200) {
+        return new Response(JSON.stringify({ error: 'x' }), { status: serverStatus, headers: { 'Content-Type': 'application/json' } });
       }
       const record = {
         id: FLOW,
@@ -180,6 +184,7 @@ beforeEach(() => {
   mocks.auth = true;
   gatewayDown = false;
   serverHasNothing = false;
+  serverStatus = 200;
   calls = [];
   mocks.loadClerk.mockReset();
   mocks.getProfile.mockReset();
@@ -190,6 +195,74 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe('a calm line when saves are stuck (#1098)', () => {
+  const stuckLine = /Your latest changes are saved in this browser/;
+
+  it('shows once edits have waited past the threshold on a failing server, in a polite live region, and clears after a good save', async () => {
+    signedIn(true);
+    serverStatus = 500;
+    // An edit waiting in the saved queue for a person the server holds.
+    window.localStorage.setItem(
+      `gg.flowQueue.v1:${USER}`,
+      JSON.stringify({ queue: { [FLOW]: { personName: 'Margaret Hayes' } }, known: [FLOW], baselines: {} }),
+    );
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    try {
+      renderApp(<App />);
+      const advance = async (ms: number) => {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      };
+      await advance(5000);
+      expect(screen.queryByText(stuckLine)).not.toBeInTheDocument();
+      await advance(30_000);
+      const line = screen.getByText(stuckLine);
+      expect(line.textContent).not.toContain('!');
+      const region = line.closest('[role="status"]');
+      expect(region).toHaveAttribute('aria-live', 'polite');
+      // The server answers again: the next try sends the edit and the line goes.
+      serverStatus = 200;
+      await advance(300_000);
+      expect(screen.queryByText(stuckLine)).not.toBeInTheDocument();
+      expect(flowCalls().some((c) => c.method === 'PATCH')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('when this browser cannot save either, only that line shows', async () => {
+    signedIn(true);
+    serverStatus = 500;
+    window.localStorage.setItem(
+      `gg.flowQueue.v1:${USER}`,
+      JSON.stringify({ queue: { [FLOW]: { personName: 'Margaret Hayes' } }, known: [FLOW], baselines: {} }),
+    );
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    try {
+      renderApp(<App />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(40_000);
+      });
+      expect(screen.getByText(/This browser isn't saving right now/)).toBeInTheDocument();
+      expect(screen.queryByText(stuckLine)).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('does not show when saves reach the server', async () => {
+    signedIn(true);
+    renderApp(<App />);
+    await screen.findByRole('heading', { level: 1, name: 'Overview' });
+    expect(screen.queryByText(stuckLine)).not.toBeInTheDocument();
+  });
 });
 
 describe('background sync in the app (#520)', () => {
