@@ -3,13 +3,46 @@ import '../styles/tokens.generated.css';
 import '../styles/page.css';
 
 const webUrl = import.meta.env.PUBLIC_WEB_URL ?? 'https://web.grieversguidance.com/';
+const base = webUrl.endsWith('/') ? webUrl : `${webUrl}/`;
+const signUp = new URL('sign-up', base).href;
+const signIn = new URL('sign-in', base).href;
+const year = new Date().getFullYear();
+
+const description =
+  'Plan the announcement, service details, obituary and thank-yous at your desk, then send them from your own phone, one person at a time.';
+const title = 'Grievers Guidance | Plan what to tell people after a loss';
+
+const topics = [
+  ['The person', 'Their name and dates, entered once and used everywhere.'],
+  ['Announcement', 'A short, gentle note for close family and friends.'],
+  ['Service', 'The date, time and place of the funeral or memorial.'],
+  ['Obituary', 'A first draft, built from the details you have already entered.'],
+  ['Thank-yous', 'A note for the people who helped.'],
+  ["What you'll need", 'A checklist of the real-world tasks, in the order they usually happen.'],
+];
+const steps = [
+  ['Make an account', 'Sign up on the web with your email.'],
+  ['Plan at your own pace', 'Fill in one part at a time. Stop whenever you need to. Your work is saved.'],
+  ['Send from your phone', 'Open the phone app and send each message yourself, one person at a time.'],
+];
+const trust = [
+  ['Sent from your own phone.', 'Every message is a text or email you send yourself. We never send messages for you.'],
+  ['One person at a time.', 'No group blasts. Each person hears it from you.'],
+  ['Your contacts stay on your phone.', 'We never upload your contact list.'],
+];
 ---
 <!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Grievers Guidance</title>
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://grieversguidance.com/" />
+    <meta name="twitter:card" content="summary" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -18,57 +51,101 @@ const webUrl = import.meta.env.PUBLIC_WEB_URL ?? 'https://web.grieversguidance.c
     />
   </head>
   <body>
-    <!-- Hero -->
-    <section class="section hero">
-      <h1>Grievers Guidance</h1>
-      <p>
-        When you lose someone, the last thing you should have to manage is
-        logistics. Send funeral and service details to the people who need to
-        know, from your phone, in minutes.
-      </p>
-      <a class="button" href={webUrl}>Download the app</a>
-    </section>
+    <header class="site-header">
+      <div class="wide header-row">
+        <a class="wordmark" href="/">Grievers Guidance</a>
+        <nav class="header-actions" aria-label="Account">
+          <a class="text-link" href={signIn}>Sign in</a>
+          <a class="button" href={signUp}>Sign up</a>
+        </nav>
+      </div>
+    </header>
 
-    <!-- How it works -->
-    <section class="section steps">
-      <h2>How it works</h2>
-      <ol>
-        <li class="step">
-          <span class="step-number">1</span>
-          <div>
-            <strong>Choose a template</strong>
-            <p>
-              Select from funeral service details, a passing announcement, or a
-              celebration of life.
-            </p>
-          </div>
-        </li>
-        <li class="step">
-          <span class="step-number">2</span>
-          <div>
-            <strong>Fill in the details</strong>
-            <p>
-              Enter the name, date, time, and location. We fill in the rest of
-              the message.
-            </p>
-          </div>
-        </li>
-        <li class="step">
-          <span class="step-number">3</span>
-          <div>
-            <strong>Send to your contacts</strong>
-            <p>
-              Choose who needs to know and send. Everyone receives a clear,
-              compassionate text message.
-            </p>
-          </div>
-        </li>
-      </ol>
-    </section>
+    <main>
+      <section class="wide banner">
+        <p class="eyebrow">For the days after a loss</p>
+        <h1>When someone dies, there is a lot to tell people. We help you tell them.</h1>
+        <p class="lead">
+          Plan the announcement, the service details, the obituary and the thank-yous at your
+          desk. Then send them from your own phone, one person at a time.
+        </p>
+        <div class="actions">
+          <a class="button" href={signUp}>Sign up</a>
+          <a class="text-link" href="#how-it-works">See how it works</a>
+        </div>
+      </section>
 
-    <!-- Footer -->
+      <section class="wide block">
+        <h2>Two parts that work together</h2>
+        <div class="grid two">
+          <article class="card">
+            <p class="label">Web</p>
+            <h3>Plan at your desk</h3>
+            <p>
+              Sit down at a computer and fill in the details once: the person, the service, and
+              the words you want to share. Each part shows what is done and what is next.
+            </p>
+            <a class="text-link" href={signUp}>Open the web app</a>
+          </article>
+          <article class="card">
+            <p class="label">iPhone app, coming soon</p>
+            <h3>Send from your phone</h3>
+            <p>
+              Your plans follow you to your phone. When you are ready, send each message from your
+              own phone, to one person at a time, so it comes from you.
+            </p>
+            <p class="note">Coming soon to iPhone.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="wide block">
+        <h2>What you can plan</h2>
+        <p class="intro">One place for the things people will ask about.</p>
+        <ul class="grid three">
+          {topics.map(([name, line]) => (
+            <li class="card">
+              <h3>{name}</h3>
+              <p>{line}</p>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section class="narrow block" id="how-it-works">
+        <h2>How it works</h2>
+        <ol class="steps">
+          {steps.map(([name, line]) => (
+            <li class="card">
+              <h3>{name}</h3>
+              <p>{line}</p>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section class="wide block">
+        <h2>Your messages come from you</h2>
+        <ul class="grid three">
+          {trust.map(([name, line]) => (
+            <li class="card">
+              <h3>{name}</h3>
+              <p>{line}</p>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section class="narrow block closing">
+        <h2>Start when you are ready.</h2>
+        <p class="lead">There is no rush. You can begin with a name and come back later.</p>
+        <a class="button" href={signUp}>Sign up</a>
+      </section>
+    </main>
+
     <footer class="footer">
-      <p>Grievers Guidance &mdash; Built with care.</p>
+      <p>Grievers Guidance. Built with care. &copy; {year}</p>
+      <a class="text-link" href={signIn}>Sign in</a>
     </footer>
   </body>
 </html>
