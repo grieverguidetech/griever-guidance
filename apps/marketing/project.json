@@ -18,10 +18,15 @@
       }
     },
     "test": {
-      "command": "node tools/scripts/generate-token-css.mjs --check",
+      "executor": "nx:run-commands",
       "dependsOn": ["tokens:build"],
       "options": {
-        "cwd": "{workspaceRoot}"
+        "cwd": "{workspaceRoot}",
+        "parallel": false,
+        "commands": [
+          "node tools/scripts/generate-token-css.mjs --check",
+          "pnpm --filter @griever/marketing exec vitest run --config vitest.config.mts"
+        ]
       },
       "inputs": [
         "default",
