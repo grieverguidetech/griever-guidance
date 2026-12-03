@@ -97,7 +97,7 @@ ol {
   margin-bottom: 12px;
 }
 .banner h1 {
-  font-size: 2.25rem;
+  font-size: 2.625rem; /* 42px */
   max-width: 20ch;
   margin-bottom: 16px;
 }
@@ -187,7 +187,7 @@ ol {
     padding-top: 88px;
   }
   .banner h1 {
-    font-size: 3rem;
+    font-size: 3.375rem; /* 54px */
     max-width: 22ch;
   }
   .block {
