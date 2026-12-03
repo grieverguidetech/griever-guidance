@@ -3,9 +3,7 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "projectType": "application",
   "sourceRoot": "apps/marketing/src",
-  "implicitDependencies": [
-    "tokens"
-  ],
+  "implicitDependencies": ["tokens"],
   "targets": {
     "serve": {
       "command": "astro dev",
@@ -21,9 +19,7 @@
     },
     "test": {
       "executor": "nx:run-commands",
-      "dependsOn": [
-        "tokens:build"
-      ],
+      "dependsOn": ["tokens:build"],
       "options": {
         "cwd": "{workspaceRoot}",
         "parallel": false,

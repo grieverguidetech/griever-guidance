@@ -135,17 +135,13 @@ ol {
 .card .text-link {
   margin-top: 8px;
 }
-.label,
-.note {
+.label {
   font-size: 0.875rem;
   font-weight: 600;
   color: var(--gg-ink);
 }
 .label {
   margin-bottom: 8px;
-}
-.note {
-  margin-top: 12px;
 }
 .steps {
   display: grid;
@@ -180,6 +176,7 @@ ol {
   font-size: 0.875rem;
   color: var(--gg-muted);
 }
+.button:focus-visible,
 .text-link:focus-visible,
 .wordmark:focus-visible {
   outline: 2px solid var(--gg-heading);
@@ -203,6 +200,21 @@ ol {
   .grid.three {
     grid-template-columns: repeat(3, 1fr);
   }
+}
+.button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 14px 28px;
+  font-size: 15px;
+  text-decoration: none;
+  color: var(--gg-primary-text);
+  font-weight: var(--gg-primary-weight);
+  background: var(--gg-primary-bg);
+  background-size: 200% 200%;
+  border: var(--gg-primary-border);
+  border-radius: var(--gg-primary-radius);
+  box-shadow: var(--gg-primary-shadow);
 }
 /* One slow pass of the button colour, once, and only when the visitor allows motion. */
 @media (prefers-reduced-motion: no-preference) {

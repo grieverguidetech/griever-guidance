@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const source = readFileSync(new URL('./pages/index.astro', import.meta.url), 'utf8');
+const css = readFileSync(new URL('./styles/page.css', import.meta.url), 'utf8');
 
 // The template is everything after the frontmatter, without HTML comments and the doctype.
 const template = source
@@ -20,6 +21,19 @@ describe('landing page copy (C7)', () => {
     expect(copy).not.toMatch(/\bdownload\b/i);
     expect(copy).not.toMatch(/\bfree\b/i);
   });
+
+  it('makes no family-sharing or invite claim', () => {
+    expect(copy).not.toMatch(/\b(share|sharing|invite)\b/i);
+  });
+
+  it('has no store links', () => {
+    expect(source).not.toContain('apps.apple.com');
+    expect(source).not.toContain('play.google.com');
+  });
+
+  it('marks the iPhone app as coming soon', () => {
+    expect(template).toMatch(/iPhone app, coming soon/);
+  });
 });
 
 describe('landing page links', () => {
@@ -30,9 +44,23 @@ describe('landing page links', () => {
     expect(template).toContain('href={signIn}');
   });
 
+  it('has Sign up and Sign in link text', () => {
+    // Sign up: header, banner and closing. Sign in: header and footer.
+    expect(template.match(/href=\{signUp\}[^>]*>Sign up</g)).toHaveLength(3);
+    expect(template.match(/href=\{signIn\}[^>]*>Sign in</g)).toHaveLength(2);
+  });
+
   it('has one h1 and the how-it-works anchor', () => {
     expect(template.match(/<h1[\s>]/g)).toHaveLength(1);
     expect(template).toContain('id="how-it-works"');
     expect(template).toContain('href="#how-it-works"');
+  });
+});
+
+describe('button styles', () => {
+  it('keeps the .button rule with a 44px touch target and a focus style', () => {
+    const rule = css.match(/\.button\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(rule).toContain('min-height: 44px');
+    expect(css).toMatch(/\.button:focus-visible/);
   });
 });
