@@ -1,11 +1,13 @@
 ---
 import '../styles/tokens.generated.css';
 import '../styles/page.css';
+import { analyticsTag } from '../lib/analytics';
 
 const webUrl = import.meta.env.PUBLIC_WEB_URL ?? 'https://web.grieversguidance.com/';
 const base = webUrl.endsWith('/') ? webUrl : `${webUrl}/`;
 const signUp = new URL('sign-up', base).href;
 const signIn = new URL('sign-in', base).href;
+const analytics = analyticsTag(import.meta.env.PUBLIC_GA_MEASUREMENT_ID);
 const year = new Date().getFullYear();
 
 const description =
@@ -49,6 +51,21 @@ const trust = [
       href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT@9..144,300..400,100&family=Nunito+Sans:wght@400;600&display=swap"
       rel="stylesheet"
     />
+    {
+      analytics && (
+        <>
+          <script is:inline async src={analytics.src} />
+          <script is:inline define:vars={{ gaId: analytics.id }}>
+            window.dataLayer = window.dataLayer || [];
+            window.gtag = function () {
+              window.dataLayer.push(arguments);
+            };
+            window.gtag('js', new Date());
+            window.gtag('config', gaId);
+          </script>
+        </>
+      )
+    }
   </head>
   <body>
     <header class="site-header">
