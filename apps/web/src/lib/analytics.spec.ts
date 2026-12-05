@@ -84,7 +84,13 @@ describe('startAnalytics', () => {
     expect(config).toEqual([
       'config',
       'G-TEST123',
-      { send_page_view: false, allow_google_signals: false, allow_ad_personalization_signals: false },
+      {
+        page_location: `${ORIGIN}/people`,
+        page_title: expect.any(String),
+        send_page_view: false,
+        allow_google_signals: false,
+        allow_ad_personalization_signals: false,
+      },
     ]);
     expect(JSON.stringify(calls)).not.toContain('user_id');
   });
