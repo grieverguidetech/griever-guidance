@@ -1,4 +1,4 @@
-const MEASUREMENT_ID = /^G-[A-Za-z0-9]+$/;
+const MEASUREMENT_ID = /^G-[A-Za-z0-9]{4,20}$/;
 
 export type AnalyticsTag = {
   id: string;

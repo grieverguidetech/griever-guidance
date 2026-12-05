@@ -57,11 +57,11 @@ const trust = [
           <script is:inline async src={analytics.src} />
           <script is:inline define:vars={{ gaId: analytics.id }}>
             window.dataLayer = window.dataLayer || [];
-            function gtag() {
+            window.gtag = function () {
               window.dataLayer.push(arguments);
-            }
-            gtag('js', new Date());
-            gtag('config', gaId);
+            };
+            window.gtag('js', new Date());
+            window.gtag('config', gaId);
           </script>
         </>
       )

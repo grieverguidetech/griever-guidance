@@ -21,6 +21,8 @@ describe('analyticsTag', () => {
 
   it.each([
     'G-',
+    'G-ABC',
+    `G-${'A'.repeat(21)}`,
     'ABC123',
     'UA-12345-1',
     'g-abc123',

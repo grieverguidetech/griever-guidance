@@ -64,3 +64,17 @@ describe('button styles', () => {
     expect(css).toMatch(/\.button:focus-visible/);
   });
 });
+
+describe('analytics tag', () => {
+  it('builds the Google URL only in lib/analytics.ts', () => {
+    expect(source).not.toContain('googletagmanager');
+  });
+
+  it('renders the script tag only inside the analytics guard', () => {
+    const guard = source.indexOf('analytics && (');
+    const tag = source.indexOf('<script is:inline async src={analytics.src}');
+    expect(guard).toBeGreaterThan(-1);
+    expect(tag).toBeGreaterThan(guard);
+    expect(source.indexOf('<script is:inline async src=')).toBe(tag);
+  });
+});
