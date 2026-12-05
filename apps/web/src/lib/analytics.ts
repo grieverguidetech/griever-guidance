@@ -3,6 +3,13 @@
  * holds family contact data (C3, C4), so this sends one thing only: a page view that names the
  * route pattern ("/people/:flowId"), never the real path, query, hash or a name. No other events,
  * no user id, no Google signals. Off unless VITE_GA_MEASUREMENT_ID is a valid "G-" id at build time.
+ *
+ * gtag.js also sends automatic events (session_start, first_visit, user_engagement, scroll) that
+ * read the real address and referrer unless told otherwise, so safe values are `set` before
+ * `config` and again on every route change.
+ *
+ * The GA web stream must have Enhanced measurement turned off entirely: its history-based page
+ * views would send real URLs from outside this code.
  */
 import { titleForPath } from '../routes/useDocumentTitle';
 import { parsePath } from '../routes/paths';
@@ -69,6 +76,19 @@ export function pageViewFor(pathname: string, origin: string): PageView {
   };
 }
 
+/**
+ * A referrer safe to send: a same-origin one is reduced to its route pattern, any other keeps only
+ * its origin (no path, query or hash), and a missing or unreadable one is "".
+ */
+export function safeReferrer(referrer: string, origin: string): string {
+  try {
+    const url = new URL(referrer);
+    return url.origin === origin ? origin + pagePattern(url.pathname) : url.origin;
+  } catch {
+    return '';
+  }
+}
+
 type RouterLike = {
   state: { location: { pathname: string; key: string } };
   subscribe: (listener: (state: { location: { pathname: string; key: string } }) => void) => () => void;
@@ -79,6 +99,7 @@ export type AnalyticsOptions = {
   gtag?: Gtag;
   addScript?: (src: string) => void;
   origin?: string;
+  referrer?: string;
 };
 
 function defaultGtag(): Gtag {
@@ -114,8 +135,22 @@ export function startAnalytics(router: RouterLike, options: AnalyticsOptions = {
     const origin = options.origin ?? window.location.origin;
     const addScript = options.addScript ?? defaultAddScript;
 
+    const referrer = options.referrer ?? document.referrer;
+
+    const safeContext = (pathname: string) => {
+      const view = pageViewFor(pathname, origin);
+      return {
+        page_location: view.page_location,
+        page_title: view.page_title,
+        page_referrer: safeReferrer(referrer, origin),
+      };
+    };
+
     gtag('js', new Date());
+    gtag('set', safeContext(router.state.location.pathname));
     gtag('config', id, {
+      page_location: pageViewFor(router.state.location.pathname, origin).page_location,
+      page_title: pageViewFor(router.state.location.pathname, origin).page_title,
       send_page_view: false,
       allow_google_signals: false,
       allow_ad_personalization_signals: false,
@@ -124,6 +159,7 @@ export function startAnalytics(router: RouterLike, options: AnalyticsOptions = {
 
     const send = (pathname: string) => {
       try {
+        gtag('set', safeContext(pathname));
         gtag('event', 'page_view', pageViewFor(pathname, origin));
       } catch {
         /* analytics must never break the app */

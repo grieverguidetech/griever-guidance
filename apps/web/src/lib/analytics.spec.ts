@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryRouter } from 'react-router';
-import { isMeasurementId, pagePattern, pageViewFor, startAnalytics } from './analytics';
+import { isMeasurementId, pagePattern, pageViewFor, safeReferrer, startAnalytics } from './analytics';
 
 const ORIGIN = 'https://web.example.test';
 
-function setup(initial: string, options: { measurementId?: unknown } = { measurementId: 'G-TEST123' }) {
+function setup(initial: string, options: { measurementId?: unknown; referrer?: string } = { measurementId: 'G-TEST123' }) {
   const calls: unknown[][] = [];
   const scripts: string[] = [];
   const router = createMemoryRouter([{ path: '*', element: null }], { initialEntries: [initial] });
@@ -95,7 +95,7 @@ describe('startAnalytics', () => {
     await router.navigate('/people/flow_abc123/guide/item-9');
     const paths = pageViews(calls).map((c) => (c[2] as { page_path: string }).page_path);
     expect(paths).toEqual(['/people', '/people/:flowId', '/people/:flowId/guide/:itemId']);
-    expect(new Set(calls.map((c) => c[0]))).toEqual(new Set(['js', 'config', 'event']));
+    expect(new Set(calls.map((c) => c[0]))).toEqual(new Set(['js', 'set', 'config', 'event']));
     expect(pageViews(calls).every((c) => c[1] === 'page_view')).toBe(true);
   });
 
@@ -106,6 +106,44 @@ describe('startAnalytics', () => {
     for (const leak of ['flow_secret99', 'item_secret88', 'x=y', 'frag', 'name=Jane', 't=abc']) {
       expect(text).not.toContain(leak);
     }
+  });
+
+  it('sets a safe page_location before config, then sends the page view', () => {
+    const { calls } = setup('/people/flow_secret99/guide/item_secret88?q=1#h');
+    expect(calls.map((c) => c[0]).slice(0, 3)).toEqual(['js', 'set', 'config']);
+    const safe = {
+      page_location: `${ORIGIN}/people/:flowId/guide/:itemId`,
+      page_title: expect.any(String),
+      page_referrer: '',
+    };
+    expect(calls[1]).toEqual(['set', safe]);
+    expect(calls[2]?.[2]).toMatchObject({ page_location: safe.page_location, page_title: safe.page_title });
+  });
+
+  it('reduces a same-origin referrer to a pattern', () => {
+    const { calls } = setup('/people', { measurementId: 'G-TEST123', referrer: `${ORIGIN}/people/flow_secret99/obituary?x=1#y` });
+    expect((calls[1]?.[1] as { page_referrer: string }).page_referrer).toBe(`${ORIGIN}/people/:flowId/obituary`);
+    expect(JSON.stringify(calls)).not.toContain('flow_secret99');
+  });
+
+  it('keeps only the origin of a cross-origin referrer', () => {
+    const { calls } = setup('/people', { measurementId: 'G-TEST123', referrer: 'https://search.example/path/with?q=jane#h' });
+    expect((calls[1]?.[1] as { page_referrer: string }).page_referrer).toBe('https://search.example');
+    expect(JSON.stringify(calls)).not.toContain('jane');
+  });
+
+  it('sets safe values again on each route change, before the page view', async () => {
+    const { calls, router } = setup('/people');
+    await router.navigate('/people/flow_secret99');
+    const tail = calls.slice(-2);
+    expect(tail.map((c) => c[0])).toEqual(['set', 'event']);
+    expect((tail[0]?.[1] as { page_location: string }).page_location).toBe(`${ORIGIN}/people/:flowId`);
+    expect(JSON.stringify(calls)).not.toContain('flow_secret99');
+  });
+
+  it('safeReferrer gives an empty string for nothing or garbage', () => {
+    expect(safeReferrer('', ORIGIN)).toBe('');
+    expect(safeReferrer('not a url', ORIGIN)).toBe('');
   });
 
   it('sends no invite token from /join', () => {
