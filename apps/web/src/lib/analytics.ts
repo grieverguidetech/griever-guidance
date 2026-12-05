@@ -56,9 +56,12 @@ function patternForRoute(route: Route): string {
 
 /** The route pattern for a real pathname. Anything the app does not own is "/not-found". */
 export function pagePattern(pathname: string): string {
-  // Clerk's own sign-in steps live under /sign-in/ and are part of signing in.
+  // Clerk's own steps live under /sign-in/ and /sign-up/ and are part of signing in or up.
   if (pathname.startsWith('/sign-in/')) {
     return '/sign-in';
+  }
+  if (pathname.startsWith('/sign-up/')) {
+    return '/sign-up';
   }
   const route = parsePath(pathname);
   return route === null ? NOT_FOUND_PATH : patternForRoute(route);
@@ -72,7 +75,7 @@ export function pageViewFor(pathname: string, origin: string): PageView {
   return {
     page_path: pattern,
     page_location: origin + pattern,
-    page_title: titleForPath(pathname),
+    page_title: titleForPath(pathname.startsWith('/sign-up/') ? '/sign-up' : pathname),
   };
 }
 
@@ -137,8 +140,7 @@ export function startAnalytics(router: RouterLike, options: AnalyticsOptions = {
 
     const referrer = options.referrer ?? document.referrer;
 
-    const safeContext = (pathname: string) => {
-      const view = pageViewFor(pathname, origin);
+    const safeContext = (view: PageView) => {
       return {
         page_location: view.page_location,
         page_title: view.page_title,
@@ -147,10 +149,11 @@ export function startAnalytics(router: RouterLike, options: AnalyticsOptions = {
     };
 
     gtag('js', new Date());
-    gtag('set', safeContext(router.state.location.pathname));
+    const first = pageViewFor(router.state.location.pathname, origin);
+    gtag('set', safeContext(first));
     gtag('config', id, {
-      page_location: pageViewFor(router.state.location.pathname, origin).page_location,
-      page_title: pageViewFor(router.state.location.pathname, origin).page_title,
+      page_location: first.page_location,
+      page_title: first.page_title,
       send_page_view: false,
       allow_google_signals: false,
       allow_ad_personalization_signals: false,
@@ -159,8 +162,9 @@ export function startAnalytics(router: RouterLike, options: AnalyticsOptions = {
 
     const send = (pathname: string) => {
       try {
-        gtag('set', safeContext(pathname));
-        gtag('event', 'page_view', pageViewFor(pathname, origin));
+        const view = pageViewFor(pathname, origin);
+        gtag('set', safeContext(view));
+        gtag('event', 'page_view', view);
       } catch {
         /* analytics must never break the app */
       }

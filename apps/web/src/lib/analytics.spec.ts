@@ -25,6 +25,9 @@ const pageViews = (calls: unknown[][]) => calls.filter((c) => c[0] === 'event');
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  delete (window as unknown as { gtag?: unknown }).gtag;
+  delete (window as unknown as { dataLayer?: unknown }).dataLayer;
 });
 
 describe('pagePattern', () => {
@@ -34,6 +37,7 @@ describe('pagePattern', () => {
     ['/sign-in/factor-one', '/sign-in'],
     ['/sign-in?next=%2Fpeople', '/sign-in'],
     ['/sign-up', '/sign-up'],
+    ['/sign-up/verify-email-address', '/sign-up'],
     ['/people', '/people'],
     ['/people/flow_abc123', '/people/:flowId'],
     ['/people/flow_abc123/obituary', '/people/:flowId/obituary'],
@@ -68,8 +72,15 @@ describe('pageViewFor', () => {
   });
 });
 
+describe('sign-up steps', () => {
+  it('get the sign-up title, not the not-found title', () => {
+    expect(pageViewFor('/sign-up/verify', ORIGIN).page_title).toBe(pageViewFor('/sign-up', ORIGIN).page_title);
+  });
+});
+
 describe('startAnalytics', () => {
   it('loads nothing and sends nothing without a valid id', () => {
+    vi.stubEnv('VITE_GA_MEASUREMENT_ID', '');
     for (const measurementId of [undefined, '', 'not-an-id', 'UA-1']) {
       const { calls, scripts } = setup('/people', { measurementId });
       expect(scripts).toEqual([]);
