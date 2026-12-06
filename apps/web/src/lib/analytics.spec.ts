@@ -1,32 +1,34 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryRouter } from 'react-router';
-import { isMeasurementId, pagePattern, pageViewFor, safeReferrer, startAnalytics } from './analytics';
+import { isContainerId, pagePattern, pageViewFor, safeReferrer, startAnalytics } from './analytics';
 
 const ORIGIN = 'https://web.example.test';
 
-function setup(initial: string, options: { measurementId?: unknown; referrer?: string } = { measurementId: 'G-TEST123' }) {
-  const calls: unknown[][] = [];
-  const scripts: string[] = [];
+type Entry = Record<string, unknown>;
+
+function setup(initial: string, options: { containerId?: unknown; referrer?: string } = { containerId: 'GTM-TEST123' }) {
+  // One log keeps the order of pushes and scripts.
+  const log: { kind: 'push' | 'script'; value: Entry | string }[] = [];
   const router = createMemoryRouter([{ path: '*', element: null }], { initialEntries: [initial] });
   const stop = startAnalytics(router, {
     ...options,
-    gtag: (...args) => {
-      calls.push(args);
+    push: (entry) => {
+      log.push({ kind: 'push', value: entry });
     },
     addScript: (src) => {
-      scripts.push(src);
+      log.push({ kind: 'script', value: src });
     },
     origin: ORIGIN,
   });
-  return { calls, scripts, router, stop };
+  const pushes = () => log.filter((l) => l.kind === 'push').map((l) => l.value as Entry);
+  const scripts = () => log.filter((l) => l.kind === 'script').map((l) => l.value as string);
+  const pageViews = () => pushes().filter((p) => p['event'] === 'gg_page_view');
+  return { log, pushes, scripts, pageViews, router, stop };
 }
-
-const pageViews = (calls: unknown[][]) => calls.filter((c) => c[0] === 'event');
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  delete (window as unknown as { gtag?: unknown }).gtag;
   delete (window as unknown as { dataLayer?: unknown }).dataLayer;
 });
 
@@ -54,11 +56,12 @@ describe('pagePattern', () => {
   });
 });
 
-describe('isMeasurementId', () => {
-  it('accepts G- ids only', () => {
-    expect(isMeasurementId('G-ABC123XYZ')).toBe(true);
-    for (const bad of ['', undefined, 'UA-123', 'g-abc', 'G-', 'G-abc', 'G-ABC"><script>', 42]) {
-      expect(isMeasurementId(bad)).toBe(false);
+describe('isContainerId', () => {
+  it('accepts GTM- ids of 4 to 12 upper-case letters or digits only', () => {
+    expect(isContainerId('GTM-ABCD')).toBe(true);
+    expect(isContainerId('GTM-ABC123XYZ789')).toBe(true);
+    for (const bad of ['', undefined, 'G-ABC123', 'gtm-abcd', 'GTM-', 'GTM-ABC', 'GTM-ABCDEFGHIJKLM', 'GTM-AB"><script>', 42]) {
+      expect(isContainerId(bad)).toBe(false);
     }
   });
 });
@@ -79,83 +82,88 @@ describe('sign-up steps', () => {
 });
 
 describe('startAnalytics', () => {
-  it('loads nothing and sends nothing without a valid id', () => {
-    vi.stubEnv('VITE_GA_MEASUREMENT_ID', '');
-    for (const measurementId of [undefined, '', 'not-an-id', 'UA-1']) {
-      const { calls, scripts } = setup('/people', { measurementId });
-      expect(scripts).toEqual([]);
-      expect(calls).toEqual([]);
+  it('loads nothing and pushes nothing without a valid id', () => {
+    vi.stubEnv('VITE_GTM_CONTAINER_ID', '');
+    for (const containerId of [undefined, '', 'not-an-id', 'G-ABC123', 'GTM-abc']) {
+      const { log } = setup('/people', { containerId });
+      expect(log).toEqual([]);
     }
   });
 
-  it('adds one script and configures privacy-safe settings', () => {
-    const { calls, scripts } = setup('/people');
-    expect(scripts).toEqual(['https://www.googletagmanager.com/gtag/js?id=G-TEST123']);
-    const config = calls.find((c) => c[0] === 'config');
-    expect(config).toEqual([
-      'config',
-      'G-TEST123',
-      {
-        page_location: `${ORIGIN}/people`,
-        page_title: expect.any(String),
-        send_page_view: false,
-        allow_google_signals: false,
-        allow_ad_personalization_signals: false,
-      },
-    ]);
-    expect(JSON.stringify(calls)).not.toContain('user_id');
+  it('reads the container id from the build env', () => {
+    vi.stubEnv('VITE_GTM_CONTAINER_ID', 'GTM-ENV1234');
+    const { scripts } = setup('/people', {});
+    expect(scripts()).toEqual(['https://www.googletagmanager.com/gtm.js?id=GTM-ENV1234']);
   });
 
-  it('sends a page view at start and on each route change, and nothing else', async () => {
-    const { calls, router } = setup('/people');
+  it('pushes the context, then gtm.js, then adds the script, then the first page view', () => {
+    const { log } = setup('/people');
+    expect(log.map((l) => l.kind)).toEqual(['push', 'push', 'script', 'push']);
+    expect(log[0]?.value).toEqual({
+      page_path: '/people',
+      page_location: `${ORIGIN}/people`,
+      page_title: expect.any(String),
+      page_referrer: '',
+    });
+    expect(log[0]?.value).not.toHaveProperty('event');
+    expect(log[1]?.value).toEqual({ 'gtm.start': expect.any(Number), event: 'gtm.js' });
+    expect(log[2]?.value).toBe('https://www.googletagmanager.com/gtm.js?id=GTM-TEST123');
+    expect(log[3]?.value).toEqual({
+      event: 'gg_page_view',
+      page_path: '/people',
+      page_location: `${ORIGIN}/people`,
+      page_title: expect.any(String),
+      page_referrer: '',
+    });
+  });
+
+  it('pushes a page view at start and on each new location key, and nothing else', async () => {
+    const { pushes, pageViews, router } = setup('/people');
     await router.navigate('/people/flow_abc123');
     await router.navigate('/people/flow_abc123/guide/item-9');
-    const paths = pageViews(calls).map((c) => (c[2] as { page_path: string }).page_path);
-    expect(paths).toEqual(['/people', '/people/:flowId', '/people/:flowId/guide/:itemId']);
-    expect(new Set(calls.map((c) => c[0]))).toEqual(new Set(['js', 'set', 'config', 'event']));
-    expect(pageViews(calls).every((c) => c[1] === 'page_view')).toBe(true);
+    expect(pageViews().map((p) => p['page_path'])).toEqual(['/people', '/people/:flowId', '/people/:flowId/guide/:itemId']);
+    expect(pushes()).toHaveLength(5);
   });
 
-  it('never sends a real id, query or hash', async () => {
-    const { calls, router } = setup('/people/flow_secret99?x=y#frag');
+  it('pushes nothing for the same location key, and one for a new key', () => {
+    const location = { pathname: '/people', key: 'a' };
+    let listener: (state: { location: { pathname: string; key: string } }) => void = () => undefined;
+    const router = {
+      state: { location },
+      subscribe: (fn: typeof listener) => {
+        listener = fn;
+        return () => undefined;
+      },
+    };
+    const pushed: Entry[] = [];
+    startAnalytics(router, { containerId: 'GTM-TEST123', push: (e) => void pushed.push(e), addScript: vi.fn(), origin: ORIGIN });
+    const before = pushed.length;
+    listener({ location: { pathname: '/people', key: 'a' } });
+    expect(pushed).toHaveLength(before);
+    listener({ location: { pathname: '/account', key: 'b' } });
+    expect(pushed).toHaveLength(before + 1);
+    expect(pushed.at(-1)).toMatchObject({ event: 'gg_page_view', page_path: '/account' });
+  });
+
+  it('never pushes a real id, query or hash', async () => {
+    const { pushes, router } = setup('/people/flow_secret99?x=y#frag');
     await router.navigate('/people/flow_secret99/guide/item_secret88?name=Jane#t=abc');
-    const text = JSON.stringify(calls);
+    const text = JSON.stringify(pushes());
     for (const leak of ['flow_secret99', 'item_secret88', 'x=y', 'frag', 'name=Jane', 't=abc']) {
       expect(text).not.toContain(leak);
     }
   });
 
-  it('sets a safe page_location before config, then sends the page view', () => {
-    const { calls } = setup('/people/flow_secret99/guide/item_secret88?q=1#h');
-    expect(calls.map((c) => c[0]).slice(0, 3)).toEqual(['js', 'set', 'config']);
-    const safe = {
-      page_location: `${ORIGIN}/people/:flowId/guide/:itemId`,
-      page_title: expect.any(String),
-      page_referrer: '',
-    };
-    expect(calls[1]).toEqual(['set', safe]);
-    expect(calls[2]?.[2]).toMatchObject({ page_location: safe.page_location, page_title: safe.page_title });
-  });
-
   it('reduces a same-origin referrer to a pattern', () => {
-    const { calls } = setup('/people', { measurementId: 'G-TEST123', referrer: `${ORIGIN}/people/flow_secret99/obituary?x=1#y` });
-    expect((calls[1]?.[1] as { page_referrer: string }).page_referrer).toBe(`${ORIGIN}/people/:flowId/obituary`);
-    expect(JSON.stringify(calls)).not.toContain('flow_secret99');
+    const { pushes } = setup('/people', { containerId: 'GTM-TEST123', referrer: `${ORIGIN}/people/flow_secret99/obituary?x=1#y` });
+    expect(pushes()[0]?.['page_referrer']).toBe(`${ORIGIN}/people/:flowId/obituary`);
+    expect(JSON.stringify(pushes())).not.toContain('flow_secret99');
   });
 
   it('keeps only the origin of a cross-origin referrer', () => {
-    const { calls } = setup('/people', { measurementId: 'G-TEST123', referrer: 'https://search.example/path/with?q=jane#h' });
-    expect((calls[1]?.[1] as { page_referrer: string }).page_referrer).toBe('https://search.example');
-    expect(JSON.stringify(calls)).not.toContain('jane');
-  });
-
-  it('sets safe values again on each route change, before the page view', async () => {
-    const { calls, router } = setup('/people');
-    await router.navigate('/people/flow_secret99');
-    const tail = calls.slice(-2);
-    expect(tail.map((c) => c[0])).toEqual(['set', 'event']);
-    expect((tail[0]?.[1] as { page_location: string }).page_location).toBe(`${ORIGIN}/people/:flowId`);
-    expect(JSON.stringify(calls)).not.toContain('flow_secret99');
+    const { pushes } = setup('/people', { containerId: 'GTM-TEST123', referrer: 'https://search.example/path/with?q=jane#h' });
+    expect(pushes()[0]?.['page_referrer']).toBe('https://search.example');
+    expect(JSON.stringify(pushes())).not.toContain('jane');
   });
 
   it('safeReferrer gives an empty string for nothing or garbage', () => {
@@ -163,42 +171,43 @@ describe('startAnalytics', () => {
     expect(safeReferrer('not a url', ORIGIN)).toBe('');
   });
 
-  it('sends no invite token from /join', () => {
-    const { calls } = setup('/join?t=queryToken#t=secret');
-    const text = JSON.stringify(calls);
+  it('pushes no invite token from /join', () => {
+    const { pushes, pageViews } = setup('/join?t=queryToken#t=secret');
+    const text = JSON.stringify(pushes());
     expect(text).not.toContain('secret');
     expect(text).not.toContain('queryToken');
-    expect((pageViews(calls)[0]?.[2] as { page_location: string }).page_location).toBe(`${ORIGIN}/join`);
+    expect(pageViews()[0]?.['page_location']).toBe(`${ORIGIN}/join`);
   });
 
-  it('sends no person name that is on screen', async () => {
+  it('pushes no person name that is on screen', async () => {
     document.body.innerHTML = '<h1>Margaret Ellis</h1>';
     document.title = 'Margaret Ellis';
-    const { calls, router } = setup('/people/flow_abc123/obituary');
+    const { pushes, router } = setup('/people/flow_abc123/obituary');
     await router.navigate('/people/flow_abc123/service');
-    expect(JSON.stringify(calls)).not.toMatch(/Margaret|Ellis/);
+    expect(JSON.stringify(pushes())).not.toMatch(/Margaret|Ellis/);
     document.body.innerHTML = '';
   });
 
-  it('stops sending after the stop function runs', async () => {
-    const { calls, router, stop } = setup('/people');
+  it('stops pushing after the stop function runs', async () => {
+    const { pageViews, router, stop } = setup('/people');
     stop();
     await router.navigate('/account');
-    expect(pageViews(calls)).toHaveLength(1);
+    expect(pageViews()).toHaveLength(1);
   });
 
-  it('never throws when gtag fails', async () => {
+  it('never throws when the push fails', async () => {
     const router = createMemoryRouter([{ path: '*', element: null }], { initialEntries: ['/people'] });
-    const gtag = vi.fn(() => {
+    const push = vi.fn(() => {
       throw new Error('blocked');
     });
-    expect(() => startAnalytics(router, { measurementId: 'G-TEST123', gtag, addScript: vi.fn() })).not.toThrow();
+    expect(() => startAnalytics(router, { containerId: 'GTM-TEST123', push, addScript: vi.fn() })).not.toThrow();
+
     const failing = createMemoryRouter([{ path: '*', element: null }], { initialEntries: ['/people'] });
     let count = 0;
     startAnalytics(failing, {
-      measurementId: 'G-TEST123',
-      gtag: (...args) => {
-        if (args[0] === 'event') {
+      containerId: 'GTM-TEST123',
+      push: (entry) => {
+        if (entry['event'] === 'gg_page_view') {
           count += 1;
           throw new Error('blocked');
         }
@@ -209,12 +218,14 @@ describe('startAnalytics', () => {
     expect(count).toBe(2);
   });
 
-  it('adds an async script to the page by default', () => {
+  it('pushes to window.dataLayer and adds an async script by default', () => {
     const router = createMemoryRouter([{ path: '*', element: null }], { initialEntries: ['/people'] });
-    startAnalytics(router, { measurementId: 'G-TEST123' });
-    const script = document.head.querySelector('script[src*="googletagmanager.com/gtag/js"]') as HTMLScriptElement | null;
+    startAnalytics(router, { containerId: 'GTM-TEST123' });
+    const script = document.head.querySelector('script[src*="googletagmanager.com/gtm.js"]') as HTMLScriptElement | null;
     expect(script?.async).toBe(true);
-    expect(script?.src).toContain('id=G-TEST123');
+    expect(script?.src).toContain('id=GTM-TEST123');
     script?.remove();
+    const layer = (window as unknown as { dataLayer: Entry[] }).dataLayer;
+    expect(layer.map((e) => e['event'])).toEqual([undefined, 'gtm.js', 'gg_page_view']);
   });
 });
