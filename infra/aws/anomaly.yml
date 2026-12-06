@@ -13,12 +13,18 @@ Resources:
       MonitorName: gg-services
       MonitorType: DIMENSIONAL
       MonitorDimension: SERVICE
+      ResourceTags:
+      - Key: project
+        Value: grievers-guidance
 
   DailyAlert:
     Type: AWS::CE::AnomalySubscription
     Properties:
       SubscriptionName: gg-anomaly-daily
       Frequency: DAILY
+      ResourceTags:
+      - Key: project
+        Value: grievers-guidance
       MonitorArnList:
       - !Ref ServiceMonitor
       Subscribers:

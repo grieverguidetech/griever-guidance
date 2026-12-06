@@ -35,6 +35,9 @@ Resources:
     Properties:
       TableName: gg-data
       BillingMode: PAY_PER_REQUEST
+      Tags:
+      - Key: project
+        Value: grievers-guidance
       DeletionProtectionEnabled: true
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
@@ -64,6 +67,9 @@ Resources:
     Properties:
       TableName: gg-content
       BillingMode: PAY_PER_REQUEST
+      Tags:
+      - Key: project
+        Value: grievers-guidance
       DeletionProtectionEnabled: true
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
@@ -79,11 +85,17 @@ Resources:
     Properties:
       LogGroupName: /aws/lambda/gg-app-data
       RetentionInDays: 14
+      Tags:
+      - Key: project
+        Value: grievers-guidance
 
   FunctionRole:
     Type: AWS::IAM::Role
     Properties:
       RoleName: gg-app-data-function
+      Tags:
+      - Key: project
+        Value: grievers-guidance
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -127,6 +139,9 @@ Resources:
     DependsOn: FunctionLogGroup
     Properties:
       FunctionName: gg-app-data
+      Tags:
+      - Key: project
+        Value: grievers-guidance
       Runtime: nodejs22.x
       Architectures: [arm64]
       # The build writes libs/data-access/dist/lambda.mjs; the zip holds it at the root.
@@ -157,6 +172,9 @@ Resources:
     Type: AWS::IAM::User
     Properties:
       UserName: gg-app-data-worker
+      Tags:
+      - Key: project
+        Value: grievers-guidance
       Policies:
       - PolicyName: invoke-data-function-url
         PolicyDocument:

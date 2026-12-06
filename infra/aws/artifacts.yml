@@ -8,6 +8,9 @@ Resources:
     UpdateReplacePolicy: Retain
     Properties:
       BucketName: !Sub gg-artifacts-${AWS::AccountId}-${AWS::Region}
+      Tags:
+      - Key: project
+        Value: grievers-guidance
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true

@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: 'Monthly cost budget for Grievers Guidance with alerts at 5 and 10 USD.'
+Description: 'Monthly cost budget for Grievers Guidance. It counts only resources tagged project=grievers-guidance. It alerts at 80 percent actual and 100 percent forecast of 10 USD.'
 
 Parameters:
   AlertEmail:
@@ -17,20 +17,23 @@ Resources:
         BudgetLimit:
           Amount: 10
           Unit: USD
+        CostFilters:
+          TagKeyValue:
+          - 'user:project$grievers-guidance'
       NotificationsWithSubscribers:
       - Notification:
           NotificationType: ACTUAL
           ComparisonOperator: GREATER_THAN
-          Threshold: 5
-          ThresholdType: ABSOLUTE_VALUE
+          Threshold: 80
+          ThresholdType: PERCENTAGE
         Subscribers:
         - SubscriptionType: EMAIL
           Address: !Ref AlertEmail
       - Notification:
-          NotificationType: ACTUAL
+          NotificationType: FORECASTED
           ComparisonOperator: GREATER_THAN
-          Threshold: 10
-          ThresholdType: ABSOLUTE_VALUE
+          Threshold: 100
+          ThresholdType: PERCENTAGE
         Subscribers:
         - SubscriptionType: EMAIL
           Address: !Ref AlertEmail

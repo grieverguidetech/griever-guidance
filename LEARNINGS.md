@@ -132,8 +132,10 @@ call from.
 First, `deploy` makes a **change set**, which is a list of what will change. Then it applies the
 change set and waits until it ends.
 
-The result: a $10 monthly budget. It emails you when **actual** spending goes over $5, and again
-over $10.
+The result: a $10 monthly budget that counts only resources tagged `project=grievers-guidance`.
+It emails you when **actual** spending goes over 80% ($8). It emails you again when the
+**forecast** goes over 100% ($10). Add `--tags project=grievers-guidance` to every deploy, so the
+stack tag matches the resource tags.
 
 **Why it matters:** The email is a **parameter**. You give it when you deploy. It is not written
 in the template. So the template is safe to share, and you can reuse it.
@@ -160,7 +162,7 @@ read back the real resource. Then compare it with what you expected.
 
 ### `aws budgets delete-budget --budget-name monthly-5-usd`
 
-**What it does:** It deletes a second $5 budget. The setup wizard had made it by hand. It was not
+**What it does:** It deletes a second budget (a $5 one). The setup wizard had made it by hand. It was not
 in our templates, and it would have sent you two emails for the same event.
 
 **Why it matters:** Things made outside your templates are called **drift**. Drift means the repo
