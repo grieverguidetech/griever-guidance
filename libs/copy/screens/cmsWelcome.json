@@ -1,0 +1,14 @@
+{
+  "title": "How this site works",
+  "close": "Close",
+  "stepOf": "Step {n} of 3",
+  "next": "Next",
+  "back": "Back",
+  "done": "Got it",
+  "step1Heading": "What this site is for",
+  "step1Body": "Here you plan what to tell people about the person you've lost. Everything is saved as you go. You can stop and come back. Nothing is sent from this site. When a part is ready, you send it yourself from your phone.",
+  "step2Heading": "Five parts, one at a time",
+  "step2Body": "Start with {person}: their name and dates. After that, open {announcement}, {service}, {obituary} and {thanks} when you are ready for each one. Each part is on the {overview} and in the list on the left. On a phone, tap {sections} at the top.",
+  "step3Body": "{checklist} is a checklist of real-world tasks, in the order they usually happen. Not everything applies to every family, and you don't need to do it all at once. Open it with the {checklist} button near the top of the page.",
+  "step3Hint": "You can open this guide again from {account}."
+}

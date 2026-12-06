@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Copy for the welcome dialog (How this site works)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "title",
+    "close",
+    "stepOf",
+    "next",
+    "back",
+    "done",
+    "step1Heading",
+    "step1Body",
+    "step2Heading",
+    "step2Body",
+    "step3Body",
+    "step3Hint"
+  ],
+  "properties": {
+    "title": { "type": "string", "minLength": 1 },
+    "close": { "type": "string", "minLength": 1 },
+    "stepOf": { "type": "string", "minLength": 1 },
+    "next": { "type": "string", "minLength": 1 },
+    "back": { "type": "string", "minLength": 1 },
+    "done": { "type": "string", "minLength": 1 },
+    "step1Heading": { "type": "string", "minLength": 1 },
+    "step1Body": { "type": "string", "minLength": 1 },
+    "step2Heading": { "type": "string", "minLength": 1 },
+    "step2Body": { "type": "string", "minLength": 1 },
+    "step3Body": { "type": "string", "minLength": 1 },
+    "step3Hint": { "type": "string", "minLength": 1 }
+  }
+}
