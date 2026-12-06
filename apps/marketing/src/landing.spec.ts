@@ -66,15 +66,32 @@ describe('button styles', () => {
 });
 
 describe('analytics tag', () => {
-  it('builds the Google URL only in lib/analytics.ts', () => {
+  it('builds the Google URLs only in lib/analytics.ts', () => {
     expect(source).not.toContain('googletagmanager');
   });
 
-  it('renders the script tag only inside the analytics guard', () => {
-    const guard = source.indexOf('analytics && (');
-    const tag = source.indexOf('<script is:inline async src={analytics.src}');
-    expect(guard).toBeGreaterThan(-1);
-    expect(tag).toBeGreaterThan(guard);
-    expect(source.indexOf('<script is:inline async src=')).toBe(tag);
+  it('leaves no direct gtag snippet or GA env name', () => {
+    expect(source).not.toContain('gtag/js');
+    expect(source).not.toContain('gtag(');
+    expect(source).not.toContain('PUBLIC_GA_MEASUREMENT_ID');
+  });
+
+  it('renders the loader and the noscript iframe only inside the gtm guard', () => {
+    const guards = [...source.matchAll(/gtm && \(/g)].map((m) => m.index ?? -1);
+    const script = source.indexOf('<script is:inline async src={gtm.src}');
+    const iframe = source.indexOf('<iframe src={gtm.noscriptSrc}');
+    expect(guards).toHaveLength(2);
+    expect(script).toBeGreaterThan(guards[0]);
+    expect(script).toBeLessThan(source.indexOf('</head>'));
+    expect(iframe).toBeGreaterThan(guards[1]);
+    expect(source.indexOf('<script is:inline async src=')).toBe(script);
+    expect(source.indexOf('<iframe')).toBe(iframe);
+  });
+
+  it('pushes gtm.start before the loader and puts the noscript first in the body', () => {
+    expect(source).toContain("event: 'gtm.js'");
+    expect(source.indexOf("'gtm.start'")).toBeLessThan(source.indexOf('async src={gtm.src}'));
+    const body = source.slice(source.indexOf('<body>'));
+    expect(body.indexOf('<noscript>')).toBeLessThan(body.indexOf('<header'));
   });
 });

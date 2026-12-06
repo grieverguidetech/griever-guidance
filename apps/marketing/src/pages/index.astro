@@ -1,13 +1,13 @@
 ---
 import '../styles/tokens.generated.css';
 import '../styles/page.css';
-import { analyticsTag } from '../lib/analytics';
+import { gtmTag } from '../lib/analytics';
 
 const webUrl = import.meta.env.PUBLIC_WEB_URL ?? 'https://web.grieversguidance.com/';
 const base = webUrl.endsWith('/') ? webUrl : `${webUrl}/`;
 const signUp = new URL('sign-up', base).href;
 const signIn = new URL('sign-in', base).href;
-const analytics = analyticsTag(import.meta.env.PUBLIC_GA_MEASUREMENT_ID);
+const gtm = gtmTag(import.meta.env.PUBLIC_GTM_CONTAINER_ID);
 const year = new Date().getFullYear();
 
 const description =
@@ -52,22 +52,25 @@ const trust = [
       rel="stylesheet"
     />
     {
-      analytics && (
+      gtm && (
         <>
-          <script is:inline async src={analytics.src} />
-          <script is:inline define:vars={{ gaId: analytics.id }}>
+          <script is:inline>
             window.dataLayer = window.dataLayer || [];
-            window.gtag = function () {
-              window.dataLayer.push(arguments);
-            };
-            window.gtag('js', new Date());
-            window.gtag('config', gaId);
+            window.dataLayer.push({ 'gtm.start': new Date().getTime(), event: 'gtm.js' });
           </script>
+          <script is:inline async src={gtm.src} />
         </>
       )
     }
   </head>
   <body>
+    {
+      gtm && (
+        <noscript>
+          <iframe src={gtm.noscriptSrc} height="0" width="0" style="display:none;visibility:hidden" />
+        </noscript>
+      )
+    }
     <header class="site-header">
       <div class="wide header-row">
         <a class="wordmark" href="/">Grievers Guidance</a>
