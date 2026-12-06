@@ -229,8 +229,8 @@ jobs:
           VITE_FEATURE_SYNC: ${{ vars.FEATURE_SYNC }}
           # Place suggestions in the editor. A browser key restricted by referrer; empty means plain text fields.
           VITE_GOOGLE_MAPS_API_KEY: ${{ vars.GOOGLE_MAPS_API_KEY }}
-          # Google Analytics on the web app. Empty means no tag.
-          VITE_GA_MEASUREMENT_ID: ${{ vars.GA_MEASUREMENT_ID_WEB }}
+          # Google Tag Manager on the web app. Empty means no tag.
+          VITE_GTM_CONTAINER_ID: ${{ vars.GTM_CONTAINER_ID_WEB }}
 
       - run: pnpm exec wrangler pages project create griever-guidance-web --production-branch main || true
         env:
@@ -265,8 +265,8 @@ jobs:
       - run: pnpm nx build marketing
         env:
           PUBLIC_WEB_URL: https://web.grieversguidance.com/
-          # Google Analytics on the marketing site. Empty means no tag.
-          PUBLIC_GA_MEASUREMENT_ID: ${{ vars.GA_MEASUREMENT_ID_MARKETING }}
+          # Google Tag Manager on the marketing site. Empty means no tag.
+          PUBLIC_GTM_CONTAINER_ID: ${{ vars.GTM_CONTAINER_ID_MARKETING }}
 
       - run: pnpm exec wrangler pages project create griever-guidance-marketing --production-branch main || true
         env:
