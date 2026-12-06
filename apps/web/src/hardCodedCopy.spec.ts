@@ -18,6 +18,7 @@ const MIGRATED_SCREENS: { copy: ScreenName; file: string }[] = [
   { copy: 'account', file: 'screens/Profile.tsx' },
   { copy: 'account', file: 'cms/RemovePerson.tsx' },
   { copy: 'personSetup', file: 'screens/SessionSetup.tsx' },
+  { copy: 'cmsWelcome', file: 'cms/WelcomeDialog.tsx' },
 ];
 
 describe('migrated screens do not hard-code copy', () => {
