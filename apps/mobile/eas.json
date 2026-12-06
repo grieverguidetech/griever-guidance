@@ -36,7 +36,7 @@
         "EXPO_PUBLIC_API_URL": "https://api.grieversguidance.com",
         "EXPO_PUBLIC_FEATURE_AUTH": "true",
         "EXPO_PUBLIC_FEATURE_SYNC": "true",
-        "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_test_d2VsY29tZWQtcmFwdG9yLTg0MzAuY2xlcmsuYWNjb3VudHMuZGV2JA"
+        "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_live_Y2xlcmsuZ3JpZXZlcnNndWlkYW5jZS5jb20k"
       }
     }
   },
