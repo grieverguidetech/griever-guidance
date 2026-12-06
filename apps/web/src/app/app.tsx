@@ -1765,7 +1765,8 @@ function AppBody({
       opens.current.openPerson(sortedSessions[0].id, { replace: true });
       return;
     }
-    introPending.current = introUnseen(browserStorage);
+    // Not after "Remove everything from this device": the remount must not hide the removed notice behind a dialog.
+    introPending.current = introUnseen(browserStorage) && !removed;
     // Nobody saved: the Overview's empty page, not Your people.
     opens.current.go({ view: 'noOne', section: 'overview' }, { replace: true });
   });
@@ -1851,16 +1852,24 @@ function AppBody({
   });
 
   // Decides the first-visit guide in a commit after the landing focus (the page root goes inert while it is open).
-  // Waits for the profile when there is an account, so a member (C11) is known before anything shows.
+  // Waits for the profile when there is an account, so a member (C11) is known before anything shows, and
+  // for the first pull, so someone whose people are still arriving is not shown the guide.
   useEffect(() => {
-    if (!introDue || (auth && !auth.profileAnswered)) {
+    if (!introDue || (auth && !auth.profileAnswered) || (syncOn && !flowSync.pulled)) {
       return;
     }
     setIntroDue(false);
+    // A failed profile load says nothing about who this is: no flag, so the next load decides again.
+    if (auth?.profileLoadFailed) {
+      return;
+    }
     // Written now, whatever the answer, so a reload never shows the guide again.
     markIntroSeen(browserStorage);
-    if (view === 'noOne' && canCreate) {
-      openWelcome(document.querySelector('h1'));
+    const heading = document.querySelector('h1');
+    // Never takes focus from something the person already moved to.
+    const focusIsFree = document.activeElement === document.body || document.activeElement === heading;
+    if (view === 'noOne' && canCreate && sortedSessions.length === 0 && focusIsFree) {
+      openWelcome(heading);
     }
   });
   /**

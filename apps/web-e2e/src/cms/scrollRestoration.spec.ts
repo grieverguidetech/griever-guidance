@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from './fixtures';
+import type { Page } from '@playwright/test';
 
 /**
  * #852: a new page starts at the top, and Back puts the page where it was. Editor on (the person
