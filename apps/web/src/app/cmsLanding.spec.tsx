@@ -205,6 +205,8 @@ describe('landing with the editor on (#448)', () => {
   });
 
   it('opens the Overview when nobody is saved (owner), focusing the h1, and creates no one (#603)', async () => {
+    // The first-visit guide would take the focus; welcome.spec.tsx covers it.
+    window.localStorage.setItem('gg.introSeen.v1', '1');
     renderApp(<App />);
     const heading = await h1('Overview');
     await waitFor(() => expect(heading).toHaveFocus());

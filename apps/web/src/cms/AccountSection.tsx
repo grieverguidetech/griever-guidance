@@ -11,6 +11,7 @@ import type { PlanPerson } from '../lib/exportPlans';
 import { PhoneReadyList, readyPhoneSections } from './PhoneReady';
 
 const copy = screenCopy('account');
+const welcome = screenCopy('cmsWelcome');
 
 interface ProfileProps {
   /** The account has no name yet: the name prompt (first and last name), with its intro line. */
@@ -42,13 +43,15 @@ interface ProfileProps {
   plans?: readonly (PlanPerson & Pick<Partial<SectionFields>, 'sectionStatus'>)[];
   /** The "Remove a person" panel, when the editor is on. */
   removePerson?: ReactNode;
+  /** Opens the welcome guide. `opener` is the button, so focus returns to it on Close. */
+  onOpenWelcome?: (opener: HTMLElement) => void;
 }
 
 /**
  * The signed-in account content inside the CMS shell, as a settings page: Profile, Sign-in and security, Your plans, On your phone, Payments, People helping you (with "remove a member" beside it), Help and support, Sign out, each its own panel with an h2. The "What you'll need" list is the shell's panel, not repeated here.
  * The shell owns the h1; there is no Back here.
  */
-export function AccountSection({ asksName, senderName, firstName, lastName, birthDate, address, profileLoaded = true, error, peopleHelping, onSaveDetails, onSignOut, onDeleteAccount, email, onManageSignIn, settings, plans, removePerson }: ProfileProps) {
+export function AccountSection({ asksName, senderName, firstName, lastName, birthDate, address, profileLoaded = true, error, peopleHelping, onSaveDetails, onSignOut, onDeleteAccount, email, onManageSignIn, settings, plans, removePerson, onOpenWelcome }: ProfileProps) {
   const id = useId();
   const [cardNote, setCardNote] = useState(false);
 
@@ -134,7 +137,7 @@ export function AccountSection({ asksName, senderName, firstName, lastName, birt
       {peopleHelping}
       {settings?.removeMember ? <div className="gg-panel flex flex-col gap-3">{settings.removeMember}</div> : null}
       {removePerson}
-      <SupportPanel />
+      <SupportPanel onOpenWelcome={onOpenWelcome} />
       <section className="gg-panel flex flex-col gap-3" aria-labelledby={`${id}-signout`}>
         <h2 id={`${id}-signout`} className="text-[16px] m-0">
           {copy.signOutHeading}
@@ -262,8 +265,8 @@ function PhonePanel({ ready }: PhonePanelProps) {
   );
 }
 
-/** "Help and support": an email link to the support address. */
-function SupportPanel() {
+/** "Help and support": the welcome guide again, and an email link to the support address. */
+function SupportPanel({ onOpenWelcome }: { onOpenWelcome?: (opener: HTMLElement) => void }) {
   const id = useId();
   const href = `mailto:${copy.supportEmail}?subject=${encodeURIComponent(copy.supportSubject)}`;
   return (
@@ -272,6 +275,13 @@ function SupportPanel() {
         {copy.supportHeading}
       </h2>
       <p className="gg-hint m-0">{copy.supportBody}</p>
+      {onOpenWelcome ? (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="gg-btn gg-btn-secondary" onClick={(e) => onOpenWelcome(e.currentTarget)}>
+            {welcome.title}
+          </button>
+        </div>
+      ) : null}
       <p className="m-0">
         <a href={href} className="inline-flex items-center min-h-[44px] underline [overflow-wrap:anywhere]">
           {copy.supportEmail}
@@ -329,15 +339,16 @@ interface SettingsProps {
 
 interface AccountSettingsProps extends SettingsProps {
   removePerson?: ReactNode;
+  onOpenWelcome?: (opener: HTMLElement) => void;
 }
 
 /** Your account when nobody is signed in, or accounts are off: the remove-a-member section when there is one, then Help and support. */
-export function AccountSettingsSection({ removeMember, removePerson }: AccountSettingsProps) {
+export function AccountSettingsSection({ removeMember, removePerson, onOpenWelcome }: AccountSettingsProps) {
   return (
     <>
       {removeMember ? <div className="gg-panel flex flex-col gap-4">{removeMember}</div> : null}
       {removePerson}
-      <SupportPanel />
+      <SupportPanel onOpenWelcome={onOpenWelcome} />
     </>
   );
 }

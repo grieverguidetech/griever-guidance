@@ -17,6 +17,8 @@ import {
   computeSections,
   useFlowSync,
   readRemovedFlows,
+  markIntroSeen,
+  INTRO_SEEN_KEY,
 } from '@griever/hooks';
 import type { LeaveOutcome, Session, SendFlowDraft, UseAccountResult } from '@griever/hooks';
 import { acceptInvite, deleteFlow, getProfile } from '@griever/api-client';
@@ -29,6 +31,7 @@ import { CMS_ENABLED } from '../lib/cmsFlag';
 import { SYNC_ENABLED } from '../lib/syncFlag';
 import { CmsShell } from '../cms/CmsShell';
 import { AccountSection, AccountSettingsSection } from '../cms/AccountSection';
+import { WelcomeDialog } from '../cms/WelcomeDialog';
 import type { PersonalDetails } from '../cms/PersonalDetailsForm';
 import { AccountDeleted } from '../cms/AccountDeleted';
 import { AVAILABLE_SECTIONS, Overview } from '../cms/Overview';
@@ -201,10 +204,12 @@ function AuthGate({
   children,
   removed,
   onRemoved,
+  openWelcome,
 }: {
   children: (state: ClerkAccountReady, SignInScreen: ClerkModules['SignInScreen']) => ReactNode;
   removed: boolean;
   onRemoved: () => void;
+  openWelcome: (opener: HTMLElement | null) => void;
 }) {
   const [loaded, setLoaded] = useState<ClerkLoadResult | null>(null);
   // Bumped by "Try again"; loadClerk forgets a failed load, so this runs it afresh.
@@ -237,7 +242,7 @@ function AuthGate({
   if (!loaded.available && hasSignedInMarker()) {
     // Accounts can't be reached, but this device holds a signed-in marker: the work on it is
     // theirs and stays reachable (C5). No account actions, and nothing here touches the network.
-    return <AppBody auth={null} offline removed={removed} onRemoved={onRemoved} />;
+    return <AppBody auth={null} offline removed={removed} onRemoved={onRemoved} openWelcome={openWelcome} />;
   }
   if (!loaded.available) {
     return <AccountsUnavailable onRetry={retry} />;
@@ -272,8 +277,17 @@ export function App() {
   // The announcement lives outside the keyed subtree so it is already in the page when its text
   // arrives. It is emptied on removal and filled a moment after the remount, so it is read out.
   const [announcement, setAnnouncement] = useState('');
+  // The welcome guide (WEB-17) is mounted here, outside the keyed subtree and every screen branch, so a
+  // screen change never remounts it. `welcomeReturn` is the element focus goes back to on Close.
+  const [welcomeOpen, setWelcomeOpen] = useState(false);
+  const welcomeReturn = useRef<HTMLElement | null>(null);
+  const openWelcome = useCallback((opener: HTMLElement | null) => {
+    welcomeReturn.current = opener;
+    setWelcomeOpen(true);
+  }, []);
   const onRemoved = useCallback(() => {
     setAnnouncement('');
+    setWelcomeOpen(false);
     setRemovals((n) => n + 1);
   }, []);
   useEffect(() => {
@@ -283,9 +297,9 @@ export function App() {
   }, [removals]);
   // With the flag off nothing auth-related loads or renders, and the app is as it was.
   const body = !AUTH_ENABLED ? (
-    <AppBody key={removals} auth={null} removed={removed} onRemoved={onRemoved} />
+    <AppBody key={removals} auth={null} removed={removed} onRemoved={onRemoved} openWelcome={openWelcome} />
   ) : (
-    <AuthGate key={removals} removed={removed} onRemoved={onRemoved}>
+    <AuthGate key={removals} removed={removed} onRemoved={onRemoved} openWelcome={openWelcome}>
       {(state, SignInScreen) => (
         <AppBody
           auth={state.account}
@@ -299,6 +313,7 @@ export function App() {
           SignInScreen={SignInScreen}
           removed={removed}
           onRemoved={onRemoved}
+          openWelcome={openWelcome}
         />
       )}
     </AuthGate>
@@ -314,6 +329,7 @@ export function App() {
         </div>
       )}
       {body}
+      <WelcomeDialog open={welcomeOpen} onClose={() => setWelcomeOpen(false)} returnFocusRef={welcomeReturn} />
     </>
   );
 }
@@ -473,6 +489,18 @@ function entryState(): unknown {
   return typeof raw === 'object' && raw !== null ? ((raw as { usr?: unknown }).usr ?? null) : null;
 }
 
+/** True when this browser has not yet decided about the first-visit guide. Broken or missing storage counts as seen, so the guide never shows by accident. */
+function introUnseen(storage: Storage | undefined): boolean {
+  if (!storage) {
+    return false;
+  }
+  try {
+    return storage.getItem(INTRO_SEEN_KEY) === null;
+  } catch {
+    return false;
+  }
+}
+
 /** The App paths that are not editor pages: the landing target replaces them once per load. */
 // The sign-in paths are not here: the sign-in guard sends a signed-in visitor on to `next` (#851).
 // `/join` is not either: it shows the Join screen, and goes to `/` once nothing is waiting there (#128).
@@ -497,8 +525,11 @@ function AppBody({
   offline = false,
   removed = false,
   onRemoved,
+  openWelcome,
 }: {
   auth: UseAccountResult | null;
+  /** Opens the welcome guide (it lives in App). `opener` is where focus returns on Close. */
+  openWelcome: (opener: HTMLElement | null) => void;
   /** Everything was just removed from this device: say so on the first screen. */
   removed?: boolean;
   onRemoved: () => void;
@@ -1698,12 +1729,17 @@ function AppBody({
   // The latest openPerson and go (re-made each render), so the effect below needn't list them.
   const opens = useRef({ openPerson, go });
   opens.current = { openPerson, go };
+  // The first-visit guide (WEB-17): armed when this load's landing went to the empty Overview on a browser
+  // that has not decided yet; `introDue` is set after the landing focus, so the guide opens in a later commit.
+  const introPending = useRef(false);
+  const [introDue, setIntroDue] = useState(false);
   // Editor on: once per load (and again after a sign-out), `/` and the sign-in paths are replaced by the
   // most recent person's Overview, or the empty Overview when nobody is saved (#448, #603). A deep link,
   // or an entry this app stored (a reload), wins over the landing. Starting a person is always the user's choice.
   useEffect(() => {
     if (signedOut) {
       landed.current = false;
+      introPending.current = false;
       setSyncWaitOver(false);
     }
     if (!CMS_ENABLED || landed.current || !isSignedIn || auth?.isLoading || baseView !== 'home') {
@@ -1712,6 +1748,8 @@ function AppBody({
     // A deep link to a person's page, Your people or Your account wins over the landing.
     if (personPath || peoplePath || accountPath) {
       landed.current = true;
+      // The editor has decided: no guide on a deep link, and not later either.
+      markIntroSeen(browserStorage);
       return;
     }
     if (!LANDING_PATHS.includes(location.pathname)) {
@@ -1723,9 +1761,11 @@ function AppBody({
     landed.current = true;
     focusAfterLanding.current = true;
     if (sortedSessions.length > 0) {
+      markIntroSeen(browserStorage);
       opens.current.openPerson(sortedSessions[0].id, { replace: true });
       return;
     }
+    introPending.current = introUnseen(browserStorage);
     // Nobody saved: the Overview's empty page, not Your people.
     opens.current.go({ view: 'noOne', section: 'overview' }, { replace: true });
   });
@@ -1800,11 +1840,29 @@ function AppBody({
         // The landing always replaces the entry, so the router has put the page at the top (#852).
         focusHeading(heading, 'new');
       }
+      if (introPending.current) {
+        introPending.current = false;
+        setIntroDue(true);
+      }
     } else if (view !== 'home') {
       focusAfterLanding.current = false;
+      introPending.current = false;
     }
   });
 
+  // Decides the first-visit guide in a commit after the landing focus (the page root goes inert while it is open).
+  // Waits for the profile when there is an account, so a member (C11) is known before anything shows.
+  useEffect(() => {
+    if (!introDue || (auth && !auth.profileAnswered)) {
+      return;
+    }
+    setIntroDue(false);
+    // Written now, whatever the answer, so a reload never shows the guide again.
+    markIntroSeen(browserStorage);
+    if (view === 'noOne' && canCreate) {
+      openWelcome(document.querySelector('h1'));
+    }
+  });
   /**
    * The "What you'll need" panel for the screens around the editor (people, account, loading). With a
    * person it is their checklist; with none it is a read-only preview, so the panel never vanishes (#584, #597).
@@ -2033,6 +2091,7 @@ function AppBody({
     return renderAccount(
       accountCopy.title,
       <AccountSection
+        onOpenWelcome={openWelcome}
         asksName={false}
         senderName={auth.profile?.senderName ?? null}
         firstName={auth.profile?.firstName ?? null}
@@ -2256,6 +2315,7 @@ function AppBody({
     return renderAccount(
       accountCopy.title,
       <AccountSettingsSection
+        onOpenWelcome={openWelcome}
         removePerson={removePersonPanel}
         removeMember={
           sharingOn && members.view?.role === 'owner' ? (

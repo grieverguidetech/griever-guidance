@@ -16,6 +16,21 @@ function profile(overrides: Partial<Parameters<typeof AccountSection>[0]> = {}) 
 }
 
 describe('AccountSection', () => {
+  it('Help and support has a secondary "How this site works" button that hands over itself, and none without a handler', async () => {
+    const user = userEvent.setup();
+    const onOpenWelcome = vi.fn();
+    profile({ onOpenWelcome });
+    const button = screen.getByRole('button', { name: 'How this site works' });
+    expect(button).toHaveClass('gg-btn-secondary');
+    await user.click(button);
+    expect(onOpenWelcome).toHaveBeenCalledWith(button);
+  });
+
+  it('shows no "How this site works" button when no handler is given', () => {
+    profile();
+    expect(screen.queryByRole('button', { name: 'How this site works' })).not.toBeInTheDocument();
+  });
+
   it('shows the Personal details form, Sign out, and no heading or Back of its own', () => {
     profile();
     expect(screen.getByRole('heading', { level: 3, name: 'Personal details' })).toBeInTheDocument();
