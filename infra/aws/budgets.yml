@@ -10,6 +10,9 @@ Resources:
   MonthlyBudget:
     Type: AWS::Budgets::Budget
     Properties:
+      ResourceTags:
+      - Key: project
+        Value: grievers-guidance
       Budget:
         BudgetName: gg-monthly
         BudgetType: COST
