@@ -7,16 +7,26 @@
  * Order: push a safe context (no event), push gtm.js, add the async GTM script, then push one
  * `gg_page_view` event for the first route and for each route change (new location key).
  *
- * HUMAN TODO, the GTM container must be set up exactly like this (anything else can leak):
+ * HUMAN TODO, the GTM container and GA property must be set up exactly like this (anything else
+ * can leak real URLs, names or contacts):
  *  1. Data Layer Variables (version 2): page_path, page_location, page_title, page_referrer.
  *  2. One Google tag, ID G-7ZPWPX1FHH, trigger Initialization - All Pages. Configuration settings:
- *     send_page_view=false, allow_google_signals=false, allow_ad_personalization_signals=false,
- *     page_location, page_title and page_referrer from the variables above.
+ *     send_page_view=false, allow_google_signals=false, allow_ad_personalization_signals=false.
+ *     Shared event settings: page_location, page_title and page_referrer from the variables, so
+ *     automatic events (session_start, first_visit, user_engagement) carry patterns too. These are
+ *     fixed at Initialization, so user_engagement reports the first route pattern (safe).
  *  3. One GA4 Event tag, event name page_view, trigger Custom Event "gg_page_view", with the 4
- *     parameters page_path, page_location, page_title, page_referrer from the variables.
- *  4. No other tags, triggers or built-in variables that read the address or referrer.
- *  5. On the GA web stream, Enhanced measurement stays off entirely: its history-based page views
- *     would send real URLs from outside this code.
+ *     parameters from the variables. page_path shows in reports only as a custom dimension.
+ *  4. No other tags. No History Change, Click or Form triggers. No built-in Page URL, Page Path,
+ *     Page Hostname or Referrer variables. No server container and no cross-domain linker.
+ *     Only the owner can publish the container: anyone who can publish can bypass this code.
+ *  5. GA web stream: Enhanced measurement off entirely. GA Admin > Data collection: Google signals
+ *     off, User-provided data collection off, Automatically detect user-provided data off.
+ *  6. Before relying on it: in Tag Assistant open a deep link like /people/<id>?x=1, change route,
+ *     and check every /g/collect hit has dl = pattern, dr = pattern or origin, dt = generic title.
+ *
+ * The gtm.js request itself sends no path only because public/_headers sets
+ * Referrer-Policy: strict-origin-when-cross-origin.
  */
 import { titleForPath } from '../routes/useDocumentTitle';
 import { parsePath } from '../routes/paths';
