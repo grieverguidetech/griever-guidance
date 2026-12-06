@@ -42,10 +42,11 @@ find_tool() {
 NODE_BIN="$(find_tool node)"
 PNPM_BIN="$(find_tool pnpm)"
 GH_BIN="$(find_tool gh)"
+AWS_BIN="$(find_tool aws)"
 
-# Unique directories of the three tools, then the system defaults.
+# Unique directories of the four tools, then the system defaults.
 TOOL_PATH=""
-for bin in "${NODE_BIN}" "${PNPM_BIN}" "${GH_BIN}"; do
+for bin in "${NODE_BIN}" "${PNPM_BIN}" "${GH_BIN}" "${AWS_BIN}"; do
   dir="$(dirname "${bin}")"
   case ":${TOOL_PATH}:" in
     *":${dir}:"*) ;;

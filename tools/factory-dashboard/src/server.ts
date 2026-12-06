@@ -524,6 +524,8 @@ async function callCostExplorer(period: { start: string; end: string }): Promise
     '--time-period', `Start=${period.start},End=${period.end}`,
     '--granularity', 'MONTHLY',
     '--metrics', 'UnblendedCost',
+    // Usage records only: credits are left out, so the figure is what we used, not what we were billed.
+    '--filter', JSON.stringify({ Dimensions: { Key: 'RECORD_TYPE', Values: ['Usage'] } }),
     '--output', 'json',
   ];
   let reply: string;
