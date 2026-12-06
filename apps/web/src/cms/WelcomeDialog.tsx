@@ -17,6 +17,7 @@ const names = {
   overview: shell.navOverview,
   sections: shell.navLandmark,
   checklist: checklist.panelTitle,
+  checklistButton: checklist.phoneButton,
   account: shell.navAccount,
 };
 
@@ -67,8 +68,8 @@ function Steps({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="m-0 text-sm">{fill(copy.stepOf, { n: index + 1 })}</p>
-      <h3 ref={heading} tabIndex={-1} className="text-[16px] m-0">
+      <h3 ref={heading} tabIndex={-1} className="m-0 text-[18px] font-semibold">
+        <span className="block text-sm font-normal">{fill(copy.stepOf, { n: index + 1, total: STEPS.length })}</span>
         {step.heading}
       </h3>
       <p className="m-0">{step.body}</p>

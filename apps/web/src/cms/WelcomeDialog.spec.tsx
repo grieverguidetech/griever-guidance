@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { WelcomeDialog } from './WelcomeDialog';
 
@@ -9,7 +9,7 @@ const STEP_2 = 'Start with The person: their name and dates. After that, open An
 const STEP_3 = "What you'll need is a checklist of real-world tasks, in the order they usually happen. Not everything applies to every family, and you don't need to do it all at once. Open it with the What you'll need button near the top of the page.";
 const HINT = 'You can open this guide again from Your account.';
 
-function Harness({ onClose = vi.fn() }: { onClose?: () => void }) {
+function Harness({ onClose = vi.fn(), withRef = true }: { onClose?: () => void; withRef?: boolean }) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   return (
@@ -19,7 +19,7 @@ function Harness({ onClose = vi.fn() }: { onClose?: () => void }) {
       </button>
       <WelcomeDialog
         open={open}
-        returnFocusRef={opener}
+        returnFocusRef={withRef ? opener : undefined}
         onClose={() => {
           onClose();
           setOpen(false);
@@ -54,7 +54,7 @@ describe('WelcomeDialog', () => {
     const dialog = screen.getByRole('dialog', { name: 'How this site works' });
     expect(dialog).toHaveAttribute('aria-modal', 'true');
     expect(screen.getByText('Step 1 of 3')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 3, name: 'What this site is for' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: /^Step 1 of 3\s*What this site is for$/ })).toBeInTheDocument();
     expect(screen.getByText(STEP_1)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
@@ -65,16 +65,38 @@ describe('WelcomeDialog', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'How this site works' })).toHaveFocus();
   });
 
+  it('puts focus on the dialog h2 right after open', async () => {
+    await openGuide();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 2, name: 'How this site works' }));
+  });
+
+  it('returns focus to the opener without returnFocusRef', async () => {
+    const user = userEvent.setup();
+    render(<Harness withRef={false} />);
+    const opener = screen.getByRole('button', { name: 'Open guide' });
+    opener.focus();
+    await user.click(opener);
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(opener).toHaveFocus();
+  });
+
+  it('the backdrop calls onClose', async () => {
+    const onClose = vi.fn();
+    await openGuide(onClose);
+    fireEvent.mouseDown(screen.getByRole('dialog').parentElement as HTMLElement);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('Next moves to step 2 and focuses its heading; Back returns to step 1 the same way', async () => {
     const user = await openGuide();
     await user.click(next());
-    const h2 = screen.getByRole('heading', { level: 3, name: 'Five parts, one at a time' });
+    const h2 = screen.getByRole('heading', { level: 3, name: /^Step 2 of 3\s*Five parts, one at a time$/ });
     expect(h2).toHaveFocus();
     expect(h2).toHaveAttribute('tabindex', '-1');
     expect(screen.getByText('Step 2 of 3')).toBeInTheDocument();
     expect(screen.getByText(STEP_2)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Back' }));
-    expect(screen.getByRole('heading', { level: 3, name: 'What this site is for' })).toHaveFocus();
+    expect(screen.getByRole('heading', { level: 3, name: /^Step 1 of 3\s*What this site is for$/ })).toHaveFocus();
     expect(screen.getByText('Step 1 of 3')).toBeInTheDocument();
   });
 
@@ -82,7 +104,7 @@ describe('WelcomeDialog', () => {
     const user = await openGuide();
     await user.click(next());
     await user.click(next());
-    expect(screen.getByRole('heading', { level: 3, name: "What you'll need" })).toHaveFocus();
+    expect(screen.getByRole('heading', { level: 3, name: /^Step 3 of 3\s*What you'll need$/ })).toHaveFocus();
     expect(screen.getByText('Step 3 of 3')).toBeInTheDocument();
     expect(screen.getByText(STEP_3)).toBeInTheDocument();
     expect(screen.getByText(HINT)).toBeInTheDocument();
