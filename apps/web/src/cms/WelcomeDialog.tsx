@@ -35,7 +35,7 @@ interface Props {
   returnFocusRef?: SheetProps['returnFocusRef'];
 }
 
-/** A 3-step guide to the site, in a Sheet. Reopening starts at step 1. Not opened anywhere yet (#1120). */
+/** A 3-step guide to the site, in a Sheet. Reopening starts at step 1. Opened once on the empty Overview and from Your account, by App (#1120). */
 export function WelcomeDialog({ open, onClose, returnFocusRef }: Props) {
   if (!open) {
     return null;

@@ -105,6 +105,8 @@ beforeEach(() => {
 describe.each(['owner', 'member'] as const)('an empty %s account (#597)', (kind) => {
   async function open() {
     signedInAs(kind);
+    // These tests are about the page, not the first-visit guide (welcome.spec.tsx covers that).
+    window.localStorage.setItem('gg.introSeen.v1', '1');
     const user = userEvent.setup();
     renderApp(<App />);
     await h1('Overview');
