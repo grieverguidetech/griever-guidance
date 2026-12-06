@@ -41,8 +41,12 @@ CloudFormation sees the update.
 
 ## 3. Create the code bucket and upload
 
+Every deploy passes `--tags project=grievers-guidance`. The `gg-monthly` budget counts only
+resources with this tag. The templates also tag each resource that supports tags.
+
 ```text
-aws cloudformation deploy --stack-name gg-artifacts --template-file infra/aws/artifacts.yml --region us-east-2
+aws cloudformation deploy --stack-name gg-artifacts --template-file infra/aws/artifacts.yml --region us-east-2 \
+  --tags project=grievers-guidance
 export CODE_BUCKET=$(aws cloudformation describe-stacks --stack-name gg-artifacts --region us-east-2 \
   --query "Stacks[0].Outputs[?OutputKey=='CodeBucketName'].OutputValue" --output text)
 aws s3 cp .aws-build/lambda.zip "s3://$CODE_BUCKET/$CODE_KEY" --region us-east-2
@@ -72,7 +76,7 @@ plus `/.well-known/jwks.json`.
 export CLERK_ISSUER=$(gh variable get CLERK_ISSUER)
 CLERK_ISSUER=${CLERK_ISSUER%/}
 aws cloudformation deploy --stack-name gg-app-data --template-file infra/aws/data.yml \
-  --capabilities CAPABILITY_NAMED_IAM --region us-east-2 \
+  --capabilities CAPABILITY_NAMED_IAM --region us-east-2 --tags project=grievers-guidance \
   --parameter-overrides CodeBucket="$CODE_BUCKET" CodeKey="$CODE_KEY" \
     AuthIssuer="$CLERK_ISSUER" AuthJwksUrl="$CLERK_ISSUER/.well-known/jwks.json" \
     ServiceSecret="${SERVICE_SECRET:-}"
@@ -228,7 +232,7 @@ aws s3 cp .aws-build/lambda.zip "s3://$CODE_BUCKET/$CODE_KEY" --region us-east-2
 
 ```text
 aws cloudformation deploy --stack-name gg-app-data --template-file infra/aws/data.yml \
-  --capabilities CAPABILITY_NAMED_IAM --region us-east-2 \
+  --capabilities CAPABILITY_NAMED_IAM --region us-east-2 --tags project=grievers-guidance \
   --parameter-overrides CodeBucket="$CODE_BUCKET" CodeKey="$CODE_KEY"
 ```
 

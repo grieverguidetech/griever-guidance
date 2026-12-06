@@ -147,7 +147,7 @@ no extra charge. We do not use custom metrics, and the Worker makes no `PutMetri
 | Site-use counts in the alert | None | Yes: Amazon CloudWatch built-in Lambda and DynamoDB metrics, read with `GetMetricData` | No extra charge for the metrics. CloudWatch sees data API calls only, not page views. |
 | Session sync (`/sync/pull`, `/sync/push`) | Convex | No. Remove it | Decision 6. It never worked in production. |
 | Session data and purge job | Convex | No. Remove it | We export it to confirm it is empty, then delete it. |
-| Cost protection | None | Yes: AWS Budgets, Cost Anomaly Detection | Alerts at $5 and $10 before any service runs. |
+| Cost protection | None | Yes: AWS Budgets, Cost Anomaly Detection | Tag-filtered budget (`project=grievers-guidance`). Alerts at 80% actual and 100% forecast before any service runs. |
 | Deploy access for GitHub Actions | None | Yes: AWS IAM with GitHub OIDC | Short-lived access. No AWS keys in GitHub. |
 | AWS infrastructure setup | None | Yes: AWS CloudFormation | Each change is a file we can review and roll back. |
 | CI and deploy (`ci.yml`, `deploy.yml`) | GitHub Actions | No | We replace the pgTAP, Supabase and Convex steps with DynamoDB Local tests and a CloudFormation deploy. |

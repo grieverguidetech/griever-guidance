@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: Cost anomaly monitor for Grievers Guidance with a daily email.
+Description: Cost anomaly monitor for Grievers Guidance. It watches spend tagged project=grievers-guidance and sends a daily email.
 
 Parameters:
   AlertEmail:
@@ -10,15 +10,21 @@ Resources:
   ServiceMonitor:
     Type: AWS::CE::AnomalyMonitor
     Properties:
-      MonitorName: gg-services
-      MonitorType: DIMENSIONAL
-      MonitorDimension: SERVICE
+      MonitorName: gg-project
+      MonitorType: CUSTOM
+      MonitorSpecification: '{"Tags":{"Key":"project","Values":["grievers-guidance"],"MatchOptions":["EQUALS"]}}'
+      ResourceTags:
+      - Key: project
+        Value: grievers-guidance
 
   DailyAlert:
     Type: AWS::CE::AnomalySubscription
     Properties:
       SubscriptionName: gg-anomaly-daily
       Frequency: DAILY
+      ResourceTags:
+      - Key: project
+        Value: grievers-guidance
       MonitorArnList:
       - !Ref ServiceMonitor
       Subscribers:

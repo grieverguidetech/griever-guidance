@@ -8,10 +8,16 @@ Resources:
       Url: https://token.actions.githubusercontent.com
       ClientIdList:
       - sts.amazonaws.com
+      Tags:
+      - Key: project
+        Value: grievers-guidance
   GitHubDeployRole:
     Type: AWS::IAM::Role
     Properties:
       RoleName: gg-github-deploy
+      Tags:
+      - Key: project
+        Value: grievers-guidance
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -62,6 +68,9 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: gg-cfn-exec
+      Tags:
+      - Key: project
+        Value: grievers-guidance
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:

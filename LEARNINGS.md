@@ -126,14 +126,19 @@ call from.
 
 ## 4. Budgets: a number to watch
 
-### `aws cloudformation deploy --template-file infra/aws/budgets.yml --stack-name gg-budgets --parameter-overrides AlertEmail=[your-email]`
+### `aws cloudformation deploy --template-file infra/aws/budgets.yml --stack-name gg-budgets --parameter-overrides AlertEmail=[your-email] --tags project=grievers-guidance`
 
 **What it does:** It creates (or updates) a **stack**. A stack is one live copy of a template.
 First, `deploy` makes a **change set**, which is a list of what will change. Then it applies the
 change set and waits until it ends.
 
-The result: a $10 monthly budget. It emails you when **actual** spending goes over $5, and again
-over $10.
+The result: a $10 monthly budget that counts only resources tagged `project=grievers-guidance`.
+It emails you when **actual** spending goes over 80% ($8). It emails you again when the
+**forecast** goes over 100% ($10). Add `--tags project=grievers-guidance` to every deploy, so the
+stack tag matches the resource tags.
+
+Three limits apply. Forecast alerts need some weeks of tagged spend before they fire. Only costs
+after tagging count. Costs that cannot carry a tag are not in `gg-monthly`.
 
 **Why it matters:** The email is a **parameter**. You give it when you deploy. It is not written
 in the template. So the template is safe to share, and you can reuse it.
@@ -200,9 +205,10 @@ path**, from the alarm all the way to your inbox.
 
 ## 6. Cost Anomaly Detection: catch the weird spike
 
-### `aws cloudformation deploy --template-file infra/aws/anomaly.yml --stack-name gg-anomaly --parameter-overrides AlertEmail=[your-email]`
+### `aws cloudformation deploy --template-file infra/aws/anomaly.yml --stack-name gg-anomaly --parameter-overrides AlertEmail=[your-email] --tags project=grievers-guidance`
 
-**What it does:** It makes a monitor that watches each AWS service's daily spending. When
+**What it does:** It makes a monitor that watches the daily spending of resources tagged
+`project=grievers-guidance`. When
 something looks unusual and costs $1 or more, you get a daily email.
 
 ### `aws ce get-anomaly-monitors` / `aws ce get-anomaly-subscriptions`
@@ -236,7 +242,7 @@ pass and swaps it for credentials that last about one hour. No key is stored any
 
 **What it does:** It shows what IAM already has. We checked so we would not make a copy.
 
-### `aws cloudformation deploy --template-file infra/aws/github-oidc.yml --stack-name gg-github-oidc --capabilities CAPABILITY_IAM`
+### `aws cloudformation deploy --template-file infra/aws/github-oidc.yml --stack-name gg-github-oidc --capabilities CAPABILITY_IAM --tags project=grievers-guidance`
 
 **What it does:** It creates the **OIDC provider**. This tells AWS: "Trust passes that GitHub
 Actions signs, if they are meant for `sts.amazonaws.com`."
@@ -369,7 +375,7 @@ Here are the main words:
 | Word | What it means |
 |---|---|
 | **Template** | A YAML file that describes resources. It lives in the repo (`infra/aws/*.yml`). |
-| **Stack** | One live copy of a template. We have `gg-budgets`, `gg-anomaly` and `gg-github-oidc`. |
+| **Stack** | One live copy of a template. We have `gg-github-oidc`. `gg-budgets` and `gg-anomaly` deploy after ticket #1125. |
 | **Parameter** | A value you give at deploy time, like `AlertEmail`. It keeps private data out of the template. |
 | **Change set** | A list of what will change between the live stack and the new template. `deploy` makes one, then runs it. |
 | **Capabilities** | Your OK for IAM changes. Use `CAPABILITY_IAM` when CloudFormation picks the names, and `CAPABILITY_NAMED_IAM` when you pick them. |
@@ -380,7 +386,7 @@ And here are the commands, in the order you use them:
 
 1. `aws cloudformation validate-template --template-body file://<path>`: check the shape. It
    builds nothing.
-2. `aws cloudformation deploy --template-file <path> --stack-name <name> [--parameter-overrides ...] [--capabilities ...]`:
+2. `aws cloudformation deploy --template-file <path> --stack-name <name> [--parameter-overrides ...] [--capabilities ...] --tags project=grievers-guidance`:
    create or update the stack.
 3. `aws cloudformation describe-stacks --stack-name <name>`: read the status.
 4. `aws cloudformation describe-stack-events --stack-name <name>`: read what happened, step by
